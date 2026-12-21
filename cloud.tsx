@@ -1,6 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   AppState,
   Image,
   Platform,
@@ -14,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
 import { Cloud, CloudOff, RefreshCw, History, LogOut, Sparkles } from 'lucide-react-native';
 import { Btn, Choices, Col, Heading, Line, Pill, Row, Txt, light, styles, useApp } from './ui';
+import { Splash } from './splash';
 import { dateKey, sample, type Workspace } from './model';
 import { load, save, readLocal, writeLocal } from './storage';
 import {
@@ -419,11 +419,8 @@ export function Gate({ component: Component }: { component: React.ComponentType<
   if (state.kind === 'error')
     return <Notice title="Workspace unavailable" note={state.note} retry={() => retry((n) => n + 1)} />;
   if (workspace) return <Component key={workspace.scope || 'demo'} {...workspace} />;
-  return (
-    <View style={[styles.center, styles.flex, { backgroundColor: light.base }]}>
-      <ActivityIndicator color={light.accent} size="large" />
-    </View>
-  );
+  // Session check and workspace load keep the logo loader on screen.
+  return <Splash />;
 }
 
 type Conflict = { revision: number; labels: string[]; source: Replica };

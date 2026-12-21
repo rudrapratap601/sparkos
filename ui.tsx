@@ -8,6 +8,7 @@ import {
   Animated,
   AccessibilityInfo,
   Easing,
+  Linking,
   StyleSheet,
   Platform,
   type TextStyle,
@@ -18,6 +19,10 @@ import {
 } from 'react-native';
 import { Moon, Sun, type LucideIcon } from 'lucide-react-native';
 import type { Workspace, Tab, Mode } from './model';
+
+// StudyOS, the separate study and Pomodoro app. SPARK links out to it in a new tab.
+export const STUDYOS_URL = 'https://studyos-three-rose.vercel.app/app#dashboard';
+export const openStudyOS = () => Linking.openURL(STUDYOS_URL);
 
 export const light = {
   base: '#faf8f4',
@@ -833,6 +838,13 @@ export function usePalette(night: boolean) {
       document.documentElement.style.colorScheme = visible ? 'dark' : 'light';
       document.body.style.backgroundColor = color;
       document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
+      // Remember the theme so the logo loader (public/index.html) opens in it next time.
+      document.documentElement.classList.toggle('spark-dark', visible);
+      try {
+        localStorage.setItem('spark-theme', visible ? 'dark' : 'light');
+      } catch {
+        // Storage may be blocked; the loader then simply opens in the light theme.
+      }
     }
     complete.current?.();
     complete.current = null;

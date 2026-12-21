@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import {
+  ArrowUpRight,
   BookOpen,
   CalendarPlus,
   Check,
@@ -72,6 +73,7 @@ import {
   IconBtn,
   Line,
   markThemeIntent,
+  openStudyOS,
   Pill,
   Press,
   Row,
@@ -264,7 +266,7 @@ function Option({
   );
 }
 function FindWorkspace() {
-  const { db, day, open, setDay, navigate, close, c } = useApp();
+  const { db, day, open, setDay, navigate, close, notify, c } = useApp();
   const [text, search] = useState('');
   const query = text.trim().toLocaleLowerCase();
   const matches = (value: string) => !query || value.toLocaleLowerCase().includes(query);
@@ -281,6 +283,16 @@ function FindWorkspace() {
         },
       });
   }
+  if (matches('StudyOS study pomodoro timer'))
+    results.push({
+      name: 'StudyOS',
+      hint: 'Opens in a new tab',
+      icon: ArrowUpRight,
+      action: () => {
+        close();
+        openStudyOS().catch(() => notify('Could not open StudyOS.'));
+      },
+    });
   for (const g of db.goals) {
     if (matches(`${g.name} ${g.area} ${g.milestone}`))
       results.push({

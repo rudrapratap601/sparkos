@@ -1,5 +1,6 @@
 import { SessionTools } from './flow';
 import { HabitsMini } from './widgets';
+import { Splash, settleSplash } from './splash';
 import React, {
   useCallback,
   useEffect,
@@ -9,7 +10,6 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import {
-  ActivityIndicator,
   Animated,
   Easing,
   Image,
@@ -39,6 +39,7 @@ import { DMSans_800ExtraBold } from '@expo-google-fonts/dm-sans/800ExtraBold';
 import {
   Activity,
   ArrowRight,
+  ArrowUpRight,
   CalendarDays,
   CalendarPlus,
   Flame,
@@ -74,8 +75,8 @@ import {
   NativeVeil,
   usePalette,
   IconBtn,
-  light,
   Line,
+  openStudyOS,
   Press,
   Row,
   styles,
@@ -127,7 +128,7 @@ function Brand() {
   );
 }
 function Nav() {
-  const { c, mobile, compact, tab, navigate } = useApp();
+  const { c, mobile, compact, tab, navigate, notify } = useApp();
   return (
     <View
       style={{
@@ -173,6 +174,42 @@ function Nav() {
           </Press>
         );
       })}
+      {/* StudyOS is a separate app: this tab opens it in a new browser tab. */}
+      <Press
+        label="Open StudyOS in a new tab"
+        onPress={() => {
+          openStudyOS().catch(() => notify('Could not open StudyOS.'));
+        }}
+        hover={c.hover}
+        style={{
+          flex: mobile ? 1 : undefined,
+          flexDirection: mobile ? 'column' : 'row',
+          alignItems: 'center',
+          justifyContent: compact ? 'center' : 'flex-start',
+          gap: mobile ? 3 : 11,
+          borderRadius: mobile ? 17 : 10,
+          paddingVertical: mobile ? 6 : 10,
+          paddingHorizontal: compact || mobile ? 0 : 12,
+          borderWidth: 1,
+          borderColor: 'transparent',
+          marginTop: mobile ? 0 : 6,
+        }}
+      >
+        <Image
+          source={require('./studyos-mark.png')}
+          style={{
+            width: mobile ? 20 : 17,
+            height: mobile ? 20 : 17,
+            borderRadius: mobile ? 6 : 5,
+          }}
+        />
+        {!compact && (
+          <Txt color={c.sub} size={mobile ? 11 : 14} w={1} style={mobile ? undefined : styles.flex}>
+            StudyOS
+          </Txt>
+        )}
+        {!compact && !mobile && <ArrowUpRight size={14} color={c.faint} />}
+      </Press>
     </View>
   );
 }
@@ -1115,15 +1152,12 @@ function WorkspaceApp(boot: Boot) {
 
 export default function App() {
   const [ready, fontError] = useFonts(fonts);
+  useEffect(() => {
+    settleSplash();
+  }, []);
   return (
     <SafeAreaProvider>
-      {ready || fontError ? (
-        <Gate component={WorkspaceApp} />
-      ) : (
-        <View style={[styles.flex, styles.center, { backgroundColor: light.base }]}>
-          <ActivityIndicator color={light.solid} size="large" />
-        </View>
-      )}
+      {ready || fontError ? <Gate component={WorkspaceApp} /> : <Splash />}
     </SafeAreaProvider>
   );
 }

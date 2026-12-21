@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="%LANG_ISO_CODE%">
+  <head>
+    <meta charset="utf-8" />
+    <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <title>%WEB_TITLE%</title>
+    <!-- Applies the saved light or dark theme before the first paint (CSP allows no inline scripts). -->
+    <script src="/spark-theme.js"></script>
+    <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
+    <style id="expo-reset">
+      /* These styles make the body full-height */
+      html,
+      body {
+        height: 100%;
+      }
+      /* These styles disable body scrolling if you are using <ScrollView> */
+      body {
+        overflow: hidden;
+      }
+      /* These styles make the root element full-height */
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+      }
+    </style>
+    <!-- SPARK logo loader. It shows from the first paint, before any script has downloaded, and
+         splash.web.tsx fades it out once the app (or sign-in) is ready underneath. -->
+    <style id="spark-splash-style">
+      html.spark-dark body { background: #151311; }
+      .spark-splash {
+        position: fixed; inset: 0; z-index: 100000;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 30px;
+        background: #faf8f4; transition: opacity .45s ease;
+      }
+      html.spark-dark .spark-splash { background: #151311; }
+      .spark-logo { position: relative; width: 88px; height: 88px; transition: transform .45s cubic-bezier(.22,1,.36,1); }
+      .spark-halo {
+        position: absolute; left: 50%; top: 50%; width: 280px; height: 280px; margin: -140px 0 0 -140px;
+        border-radius: 50%; background: radial-gradient(circle, rgba(236,199,165,.62) 0%, rgba(236,199,165,0) 66%);
+        animation: spark-glow 2.6s ease-in-out infinite;
+      }
+      html.spark-dark .spark-halo { background: radial-gradient(circle, rgba(163,84,48,.42) 0%, rgba(163,84,48,0) 66%); }
+      .spark-tile {
+        position: relative; width: 88px; height: 88px; border-radius: 24px; overflow: hidden;
+        box-shadow: 0 22px 44px -18px rgba(54,34,20,.55), 0 2px 6px rgba(54,34,20,.18);
+        animation: spark-breathe 2.6s ease-in-out infinite;
+      }
+      html.spark-dark .spark-tile { box-shadow: 0 22px 48px -16px rgba(0,0,0,.8), inset 0 0 0 1px rgba(255,236,214,.12); }
+      .spark-tile img { display: block; width: 100%; height: 100%; }
+      .spark-tile::after {
+        content: ""; position: absolute; inset: -30%;
+        background: linear-gradient(115deg, transparent 40%, rgba(255,244,228,.42) 50%, transparent 60%);
+        transform: translateX(-75%); animation: spark-sheen 2.6s cubic-bezier(.45,0,.2,1) infinite;
+      }
+      .spark-track { position: relative; width: 104px; height: 3px; border-radius: 3px; overflow: hidden; background: rgba(120,94,70,.16); }
+      html.spark-dark .spark-track { background: rgba(255,236,214,.12); }
+      .spark-track i {
+        position: absolute; top: 0; bottom: 0; left: 0; width: 38%; border-radius: 3px; background: #a35430;
+        animation: spark-run 1.3s cubic-bezier(.45,0,.2,1) infinite;
+      }
+      html.spark-dark .spark-track i { background: #efaa78; }
+      .spark-splash.spark-out { opacity: 0; pointer-events: none; }
+      .spark-splash.spark-out .spark-logo { transform: scale(1.1); }
+      .spark-splash.spark-hidden { display: none; }
+      @keyframes spark-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.045); } }
+      @keyframes spark-glow { 0%, 100% { opacity: .6; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.05); } }
+      @keyframes spark-sheen { 0% { transform: translateX(-75%); } 60%, 100% { transform: translateX(75%); } }
+      @keyframes spark-run { 0% { transform: translateX(-105%); } 100% { transform: translateX(275%); } }
+      @media (prefers-reduced-motion: reduce) {
+        .spark-splash *, .spark-splash *::after { animation: none !important; }
+        .spark-splash, .spark-logo { transition: none !important; }
+      }
+    </style>
+  </head>
+
+  <body>
+    <noscript> You need to enable JavaScript to run this app. </noscript>
+    <div id="spark-splash" class="spark-splash" role="status" aria-label="Loading SPARK OS">
+      <div class="spark-logo">
+        <i class="spark-halo"></i>
+        <div class="spark-tile"><img alt="" width="88" height="88" src="data:image/webp;base64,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" /></div>
+      </div>
+      <div class="spark-track"><i></i></div>
+    </div>
+    <!-- The root element for your Expo app. -->
+    <div id="root"></div>
+  </body>
+</html>
