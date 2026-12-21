@@ -1,0 +1,52 @@
+{
+  "name": "spark-os",
+  "version": "0.3.0",
+  "type": "module",
+  "private": true,
+  "main": "node_modules/expo/AppEntry.js",
+  "scripts": {
+    "start": "expo start --go",
+    "web": "expo start --web --localhost",
+    "android": "expo start --go --lan",
+    "check": "tsc --noEmit",
+    "build:web": "expo export --platform web --output-dir dist && node preview.mjs --pack",
+    "build:android": "expo export --platform android --output-dir android-bundle",
+    "preview": "node preview.mjs",
+    "test": "node --test tests.mjs data.test.mjs",
+    "test:sync": "node --test cloud.test.mjs",
+    "owner": "node scripts/owner.mjs",
+    "dev:api": "node preview.mjs --api"
+  },
+  "dependencies": {
+    "@expo-google-fonts/dm-sans": "^0.4.1",
+    "@expo-google-fonts/instrument-serif": "^0.4.1",
+    "@expo/metro-runtime": "~58.0.19",
+    "@neondatabase/serverless": "^1.2.2",
+    "expo": "~58.1.4",
+    "expo-asset": "~58.0.21",
+    "expo-audio": "~58.0.12",
+    "expo-font": "~58.0.12",
+    "expo-secure-store": "~58.0.4",
+    "expo-sqlite": "~58.0.19",
+    "expo-status-bar": "~58.0.6",
+    "idb-keyval": "^6.2.2",
+    "lucide-react-native": "^1.94.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "^15.16.0",
+    "react-native-web": "^0.21.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/react": "~19.3.0",
+    "playwright-core": "^1.55.0",
+    "prettier": "^3.10.3",
+    "typescript": "~6.0.3"
+  },
+  "engines": {
+    "node": "24.x"
+  }
+}

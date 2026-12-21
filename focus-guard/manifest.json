@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "SPARK Guard",
+  "version": "1.0.0",
+  "description": "Pair a SPARK OS tab to temporarily block selected distractions during a focus timer.",
+  "minimum_chrome_version": "102",
+  "action": {
+    "default_title": "Pair SPARK OS or stop blocking"
+  },
+  "background": {
+    "service_worker": "guard.js"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "declarativeNetRequest",
+    "alarms",
+    "storage"
+  ]
+}

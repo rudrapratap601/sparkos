@@ -1,0 +1,415 @@
+// SPARK recommendation engine: deterministic, explainable and private.
+// It uses structured records only. Reflections are never read.
+import {
+  agenda,
+  clock,
+  draftSlots,
+  duration,
+  markFor,
+  pending,
+  progress,
+  shift,
+  shortDay,
+  type Habit,
+  type Method,
+  type Task,
+  type Workspace,
+} from './model.ts';
+import { betterSlot, focusStats, goalPace, netFocus } from './insights.ts';
+
+export type Evidence = 'Observation' | 'Pattern' | 'Experiment';
+export type Action =
+  | { kind: 'check'; id: string }
+  | {
+      kind: 'task';
+      id?: string;
+      goal?: string;
+      title?: string;
+      day?: string;
+      time?: number;
+      minutes?: number;
+    }
+  | { kind: 'mark'; id: string; day: string }
+  | { kind: 'habit'; id?: string }
+  | { kind: 'goal'; id?: string }
+  | { kind: 'busy' }
+  | { kind: 'log' }
+  | { kind: 'tab'; tab: 'Plan' | 'Review' | 'Track' | 'Goals' };
+export type Kind =
+  | 'start'
+  | 'check'
+  | 'streak'
+  | 'habit'
+  | 'slip'
+  | 'pace'
+  | 'plan'
+  | 'overdue'
+  | 'load'
+  | 'slot'
+  | 'focus'
+  | 'method'
+  | 'boost';
+export type Recommendation = {
+  id: string;
+  kind: Kind;
+  title: string;
+  reason: string;
+  evidence: Evidence;
+  score: number;
+  label: string;
+  action: Action;
+};
+
+export function habitStreak(s: Workspace, h: Habit, end: string) {
+  let count = 0;
+  for (let day = end; count < 400; day = shift(day, -1)) {
+    const mark = markFor(s, h, day);
+    if (!mark.logged || !mark.met) break;
+    count++;
+  }
+  return count;
+}
+function metDays(s: Workspace, h: Habit, from: string, days: number) {
+  let met = 0;
+  let logged = 0;
+  for (let i = 0; i < days; i++) {
+    const mark = markFor(s, h, shift(from, i));
+    if (mark.logged) logged++;
+    if (mark.logged && mark.met) met++;
+  }
+  return { met, logged };
+}
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const unitFor = (metric: 'Checks' | 'Actions', n: number) =>
+  metric === 'Checks' ? plural(n, 'independent check') : plural(n, 'action');
+
+function methodWindow(s: Workspace, end: string, method: Method) {
+  const start = shift(end, -27);
+  const valid = s.sessions.filter(
+    (r) =>
+      r.method === method &&
+      r.question &&
+      r.due >= start &&
+      r.due <= end &&
+      r.checkedOn === r.due &&
+      (r.result === 'Independent' || r.result === 'Needed help'),
+  );
+  return { valid: valid.length, wins: valid.filter((r) => r.result === 'Independent').length };
+}
+
+/**
+ * Score bands: 90+ urgent today · 70–89 protect commitments · 50–69 adjust plans ·
+ * below 50 patterns and experiments. A recommendation never changes data by itself.
+ */
+export function recommend(
+  s: Workspace,
+  day: string,
+  today: string,
+  nowMinute: number,
+): Recommendation[] {
+  const list: Recommendation[] = [];
+  const add = (item: Recommendation) => list.push(item);
+  const live = day === today;
+  const clockNow = live ? nowMinute : s.wake;
+
+  if (!s.goals.length)
+    add({
+      id: 'start:goal',
+      kind: 'start',
+      title: 'Set your first SPARK goal',
+      reason: 'Recommendations become specific once SPARK knows what you are working toward.',
+      evidence: 'Observation',
+      score: 99,
+      label: 'Create goal',
+      action: { kind: 'goal' },
+    });
+  if (!s.habits.length)
+    add({
+      id: 'start:habit',
+      kind: 'start',
+      title: 'Add one daily habit',
+      reason: 'A small daily habit gives SPARK steady data to find what helps you.',
+      evidence: 'Observation',
+      score: 66,
+      label: 'Add habit',
+      action: { kind: 'habit' },
+    });
+
+  const checks = pending(s, day);
+  if (checks.length) {
+    const first = checks[0];
+    const late = first.due < day;
+    add({
+      id: `check:${first.id}`,
+      kind: 'check',
+      title: `Test recall · ${first.title}`,
+      reason: `${checks.length > 1 ? `${checks.length} checks are waiting. ` : ''}Try a fresh question without notes before revising.${late ? ' Late checks are saved but kept out of the method comparison.' : ''}`,
+      evidence: 'Observation',
+      score: late ? 84 : 96,
+      label: 'Take check',
+      action: { kind: 'check', id: first.id },
+    });
+  }
+
+  for (const h of s.habits) {
+    const mark = markFor(s, h, day);
+    const streak = habitStreak(s, h, shift(day, -1));
+    if (!mark.met && day <= today) {
+      const left = Math.max(0, mark.target - mark.amount);
+      const lateEvening = live && s.bed - clockNow <= 180 && s.bed > clockNow;
+      if (streak >= 3)
+        add({
+          id: `streak:${h.id}:${day}`,
+          kind: 'streak',
+          title: `Keep your ${streak}-day ${h.name} streak`,
+          reason: `${left} ${mark.unit} to go${mark.minimum ? ` — today counts at the busy-day minimum of ${mark.minimum} ${mark.unit}` : ''}.`,
+          evidence: 'Observation',
+          score: 82 + Math.min(streak, 14) / 2,
+          label: 'Log',
+          action: { kind: 'mark', id: h.id, day },
+        });
+      else if (lateEvening || day < today)
+        add({
+          id: `habit:${h.id}:${day}`,
+          kind: 'habit',
+          title: `Fit in ${h.name} before bed`,
+          reason: `${mark.logged ? mark.amount : 0}/${mark.target} ${mark.unit} so far.${h.minimum ? ` Even ${h.minimum} ${mark.unit} keeps the habit alive.` : ' A smaller version still counts as practice.'}`,
+          evidence: 'Observation',
+          score: 72,
+          label: 'Log',
+          action: { kind: 'mark', id: h.id, day },
+        });
+      else
+        add({
+          id: `habit:${h.id}:${day}`,
+          kind: 'habit',
+          title: `Log ${h.name}`,
+          reason: `${mark.logged ? mark.amount : 0}/${mark.target} ${mark.unit} today.`,
+          evidence: 'Observation',
+          score: 34,
+          label: 'Log',
+          action: { kind: 'mark', id: h.id, day },
+        });
+    }
+    const recent = metDays(s, h, shift(day, -7), 7);
+    const before = metDays(s, h, shift(day, -14), 7);
+    if (before.logged >= 4 && before.met - recent.met >= 3 && recent.met <= 4)
+      add({
+        id: `slip:${h.id}`,
+        kind: 'slip',
+        title: `${h.name} slipped this week`,
+        reason: `Met on ${recent.met}/7 days, down from ${before.met}/7 the week before. ${h.minimum ? 'Use the busy-day minimum on hard days.' : 'Set a small busy-day minimum so hard days still count.'}`,
+        evidence: 'Observation',
+        score: 61,
+        label: h.minimum ? 'Log today' : 'Set minimum',
+        action: h.minimum ? { kind: 'mark', id: h.id, day } : { kind: 'habit', id: h.id },
+      });
+  }
+
+  const week = Array.from({ length: 8 }, (_, i) => shift(day < today ? today : day, i));
+  const drafted: Task[] = [];
+  for (const g of s.goals) {
+    const done = progress(s, g, day) >= g.target;
+    if (done || g.date < day || (g.started && g.started > day)) continue;
+    const pace = goalPace(s, g, day);
+    const upcoming = s.tasks
+      .filter(
+        (t) =>
+          t.goal === g.id &&
+          !t.done &&
+          (t.day > today || (t.day === today && t.time + t.minutes > (live ? nowMinute : 0))) &&
+          t.day <= shift(day, 7),
+      )
+      .sort((a, b) => a.day.localeCompare(b.day) || a.time - b.time)[0];
+    const draft = upcoming
+      ? undefined
+      : draftSlots(
+          { ...s, goals: [g], tasks: [...s.tasks, ...drafted] },
+          week,
+          today,
+          live ? nowMinute : 0,
+        )[0];
+    if (draft) drafted.push(draft);
+    const plan: Action = upcoming
+      ? { kind: 'task', id: upcoming.id }
+      : draft
+        ? {
+            kind: 'task',
+            goal: g.id,
+            title: draft.title,
+            day: draft.day,
+            time: draft.time,
+            minutes: draft.minutes,
+          }
+        : { kind: 'task', goal: g.id, title: g.milestone, day, minutes: 25 };
+    const where = upcoming
+      ? `Next block: ${shortDay(upcoming.day)} at ${clock(upcoming.time)}.`
+      : draft
+        ? `Nothing is planned this week — ${shortDay(draft.day)} at ${clock(draft.time)} is open.`
+        : 'Nothing is planned and no full slot is open this week; try a 25-minute block.';
+    if (pace.status === 'Off track' || pace.status === 'Adjust') {
+      const expected = Math.floor((g.target * pace.index) / Math.max(1, pace.total));
+      add({
+        id: `pace:${g.id}`,
+        kind: 'pace',
+        title: `${g.name} · ${pace.status.toLowerCase()}`,
+        reason: `${pace.count}/${g.target} ${g.metric === 'Checks' ? 'independent checks' : 'actions'}; an even pace would be ${expected} by now. ${where}`,
+        evidence: 'Observation',
+        score: (pace.status === 'Off track' ? 78 : 63) + (pace.daysLeft <= 7 ? 6 : 0),
+        label: upcoming ? 'Review block' : 'Plan block',
+        action: plan,
+      });
+    } else if (!upcoming)
+      add({
+        id: `plan:${g.id}`,
+        kind: 'plan',
+        title: `Plan the next ${g.name} block`,
+        reason: `No block is scheduled in the next 7 days. ${unitFor(g.metric, Math.max(0, g.target - pace.count))} to go. ${where}`,
+        evidence: 'Observation',
+        score: 52,
+        label: 'Plan block',
+        action: plan,
+      });
+  }
+
+  if (live) {
+    const missed = s.tasks
+      .filter(
+        (t) =>
+          !t.done &&
+          s.active?.task.id !== t.id &&
+          ((t.day < today && t.day >= shift(today, -14)) ||
+            (t.day === today && t.time + t.minutes <= nowMinute - 30)),
+      )
+      .sort((a, b) => b.day.localeCompare(a.day) || b.time - a.time);
+    if (missed.length)
+      add({
+        id: `overdue:${missed.length}:${missed[0].id}`,
+        kind: 'overdue',
+        title: `Reschedule ${plural(missed.length, 'unfinished activity').replace('activitys', 'activities')}`,
+        reason: `Most recent: ${missed[0].title} (${shortDay(missed[0].day)}, ${clock(missed[0].time)}). Move what still matters; remove the rest.`,
+        evidence: 'Observation',
+        score: 56 + Math.min(missed.length, 6),
+        label: 'Reschedule',
+        action: { kind: 'task', id: missed[0].id },
+      });
+    const remaining = agenda(s, today)
+      .filter((t) => !t.done && t.time + t.minutes > nowMinute)
+      .reduce((n, t) => n + t.time + t.minutes - Math.max(t.time, nowMinute), 0);
+    const reserve = s.habits.reduce((n, h) => {
+      const left = h.minimum - markFor(s, h, today).amount;
+      return n + (h.minimum > 0 && left > 0 ? Math.ceil((h.minutes * left) / h.minimum) : 0);
+    }, 0);
+    const available = s.bed - Math.max(nowMinute, s.wake) - reserve;
+    if (!s.busy[today] && remaining > Math.max(0, available) + 15)
+      add({
+        id: `load:${today}`,
+        kind: 'load',
+        title: "Today's plan doesn't fit",
+        reason: `${duration(remaining)} still planned, about ${duration(Math.max(0, available))} free before bedtime after protected habits. Busy day mode keeps minimums and defers the rest.`,
+        evidence: 'Observation',
+        score: 76,
+        label: 'Busy day',
+        action: { kind: 'busy' },
+      });
+    const candidates = agenda(s, today)
+      .concat(agenda(s, shift(today, 1)))
+      .filter((t) => t.goal && !t.done && (t.day > today || t.time > nowMinute));
+    for (const t of candidates.slice(0, 3)) {
+      const move = betterSlot(s, t, today, nowMinute);
+      if (!move) continue;
+      add({
+        id: `slot:${t.id}:${move.time}`,
+        kind: 'slot',
+        title: `Try ${t.title} at ${clock(move.time)}`,
+        reason: move.reason,
+        evidence: 'Pattern',
+        score: 50,
+        label: 'Review time',
+        action: { kind: 'task', id: t.id, time: move.time },
+      });
+      break;
+    }
+  }
+
+  const focusRows = s.sessions.filter((r) => r.date <= day && r.date >= shift(day, -6) && r.ms > 0);
+  const focus = focusStats(focusRows);
+  if (focus.measured >= 3 && focus.quality !== null && focus.quality < 75)
+    add({
+      id: `focus:${day}`,
+      kind: 'focus',
+      title: 'Protect your next study block',
+      reason: `Distraction and idle time took ${100 - focus.quality}% of rated study time this week (${plural(focus.measured, 'session')}). Turn on Focus mode or the desktop shield before you start.`,
+      evidence: 'Observation',
+      score: 54,
+      label: 'See focus',
+      action: { kind: 'tab', tab: 'Review' },
+    });
+
+  const first = methodWindow(s, day, 'Problem first');
+  const second = methodWindow(s, day, 'Explanation first');
+  if (first.valid >= 3 && second.valid >= 3) {
+    const a = first.wins / first.valid;
+    const b = second.wins / second.valid;
+    if (Math.abs(a - b) >= 0.25) {
+      const better = a > b ? 'Problem first' : 'Explanation first';
+      add({
+        id: `method:${better}:${first.valid + second.valid}`,
+        kind: 'method',
+        title: `${better} is ahead in your experiment`,
+        reason: `Independent next-day checks over 4 weeks: problem first ${first.wins}/${first.valid}, explanation first ${second.wins}/${second.valid}. Keep comparing similar topics before deciding.`,
+        evidence: 'Experiment',
+        score: 44,
+        label: 'Compare',
+        action: { kind: 'tab', tab: 'Review' },
+      });
+    }
+  }
+
+  const minutesOn = (date: string) =>
+    s.sessions.filter((r) => r.date === date).reduce((n, r) => n + netFocus(r.ms, r.focus), 0) / 60000;
+  for (const h of s.habits) {
+    const met: number[] = [];
+    const missed: number[] = [];
+    for (let i = 1; i <= 28; i++) {
+      const date = shift(day, -i);
+      const mark = markFor(s, h, date);
+      if (!mark.logged) continue;
+      (mark.met ? met : missed).push(minutesOn(date));
+    }
+    if (met.length < 5 || missed.length < 5) continue;
+    const avg = (values: number[]) => values.reduce((n, x) => n + x, 0) / values.length;
+    const on = avg(met);
+    const off = avg(missed);
+    if (on - off >= 20 && on >= off * 1.3)
+      add({
+        id: `boost:${h.id}`,
+        kind: 'boost',
+        title: `${h.name} may boost your study`,
+        reason: `On ${met.length} days you met it, you logged ${Math.round(on)} focused minutes on average; on ${missed.length} other logged days, ${Math.round(off)}. A pattern, not proof — test it this week.`,
+        evidence: 'Pattern',
+        score: 41,
+        label: markFor(s, h, day).met ? 'See history' : 'Log habit',
+        action: markFor(s, h, day).met
+          ? { kind: 'tab', tab: 'Track' }
+          : { kind: 'mark', id: h.id, day },
+      });
+  }
+
+  const perKind = new Map<Kind, number>();
+  return list
+    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
+    .filter((item) => {
+      const used = perKind.get(item.kind) ?? 0;
+      perKind.set(item.kind, used + 1);
+      return (
+        used <
+        (item.kind === 'habit' ||
+        item.kind === 'streak' ||
+        item.kind === 'pace' ||
+        item.kind === 'start'
+          ? 2
+          : 1)
+      );
+    });
+}
