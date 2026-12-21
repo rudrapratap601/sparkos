@@ -16,7 +16,7 @@ import {
   type TextInputProps,
   type PressableProps,
 } from 'react-native';
-import type { LucideIcon } from 'lucide-react-native';
+import { Moon, Sun, type LucideIcon } from 'lucide-react-native';
 import type { Workspace, Tab, Mode } from './model';
 
 export const light = {
@@ -43,6 +43,22 @@ export const light = {
   lilac: '#f4eef6',
   red: '#a43a36',
   rose: '#fbebe6',
+  // Glass layers: translucent panels over the ambient backdrop, with a glossy top edge.
+  glass: 'rgba(255,255,255,0.5)',
+  glassBar: 'rgba(255,253,250,0.72)',
+  glassSheet: 'rgba(255,253,250,0.86)',
+  edge: 'rgba(120,94,70,0.15)',
+  chip: 'rgba(255,255,255,0.68)',
+  hover: 'rgba(72,50,32,0.06)',
+  sheen:
+    'linear-gradient(180deg,rgba(255,255,255,.78) 0%,' +
+    'rgba(255,255,255,.24) 30%,rgba(255,255,255,0) 58%)',
+  lift:
+    '0 1px 2px rgba(63,43,30,.045),0 14px 34px -16px rgba(63,43,30,.22),' +
+    'inset 0 1px 0 rgba(255,255,255,.92)',
+  float:
+    '0 18px 44px -18px rgba(63,43,30,.34),0 2px 8px rgba(63,43,30,.06),' +
+    'inset 0 1px 0 rgba(255,255,255,.95)',
   night: false,
 };
 export type Colors = typeof light;
@@ -70,6 +86,21 @@ export const dark: Colors = {
   lilac: '#3d3046',
   red: '#ffaca2',
   rose: '#472a2a',
+  glass: 'rgba(46,40,35,0.5)',
+  glassBar: 'rgba(33,29,26,0.64)',
+  glassSheet: 'rgba(31,27,24,0.88)',
+  edge: 'rgba(255,236,214,0.1)',
+  chip: 'rgba(255,244,232,0.065)',
+  hover: 'rgba(255,240,224,0.075)',
+  sheen:
+    'linear-gradient(180deg,rgba(255,240,224,.08) 0%,' +
+    'rgba(255,240,224,.02) 36%,rgba(255,240,224,0) 62%)',
+  lift:
+    '0 1px 2px rgba(0,0,0,.3),0 18px 40px -18px rgba(0,0,0,.62),' +
+    'inset 0 1px 0 rgba(255,240,224,.07)',
+  float:
+    '0 20px 48px -16px rgba(0,0,0,.7),0 2px 8px rgba(0,0,0,.22),' +
+    'inset 0 1px 0 rgba(255,240,224,.1)',
   night: true,
 };
 export type Dialog = {
@@ -242,7 +273,7 @@ export function Btn({
   const [bg, fg, border]: string[] = {
     primary: [c.solid, c.onSolid, c.solid],
     soft: [c.mint, c.accent, c.mint],
-    line: [c.paper, c.ink, c.rule],
+    line: [c.chip, c.ink, c.edge],
     text: ['transparent', c.accent, 'transparent'],
     danger: [c.rose, c.red, c.rose],
     white: ['#fffaf2', '#231c18', '#fffaf2'],
@@ -301,7 +332,7 @@ export function IconBtn({
       label={label}
       onPress={onPress}
       disabled={disabled}
-      hover={bg ? undefined : c.wash}
+      hover={bg ? undefined : c.hover}
       style={[
         styles.center,
         { width: box, height: box, backgroundColor: bg, borderRadius: Math.min(12, box / 2) },
@@ -368,7 +399,13 @@ export function Card({ gap = 16, children, style, flex }: Block) {
       flex={flex}
       style={[
         styles.card,
-        { padding: mobile ? 17 : 22, backgroundColor: c.paper, borderColor: c.rule },
+        {
+          padding: mobile ? 17 : 22,
+          backgroundColor: c.glass,
+          borderColor: c.edge,
+          boxShadow: c.lift,
+        },
+        gloss(c),
         style,
       ]}
     >
@@ -480,8 +517,8 @@ export function Choices<T extends string>({
             paddingVertical: 10,
             borderRadius: 11,
             borderWidth: 1,
-            borderColor: option === value ? c.accent : c.rule,
-            backgroundColor: option === value ? c.mint : c.paper,
+            borderColor: option === value ? c.accent : c.edge,
+            backgroundColor: option === value ? c.mint : c.chip,
           }}
         >
           <Txt size={13} w={2} color={option === value ? c.accent : c.sub}>
@@ -499,6 +536,170 @@ export const styles = StyleSheet.create({
   between: { justifyContent: 'space-between' },
   flex: { flex: 1, minWidth: 0 },
 });
+
+// Browser-only CSS (backdrop blur, gradients, transitions). Native builds ignore these styles.
+export const web = (style: Record<string, unknown>): ViewStyle | undefined =>
+  Platform.OS === 'web' ? (style as unknown as ViewStyle) : undefined;
+// Frosted glass: blurs whatever scrolls underneath. Reserve it for floating layers.
+export const frost = (blur = 20, saturate = 170) =>
+  web({
+    backdropFilter: `blur(${blur}px) saturate(${saturate}%)`,
+    WebkitBackdropFilter: `blur(${blur}px) saturate(${saturate}%)`,
+  });
+// Soft specular highlight across the top of a glass panel.
+export const gloss = (c: Colors) => web({ backgroundImage: c.sheen });
+
+// Entrance animations run as CSS keyframes on the web, so the compositor keeps them smooth.
+// Keyframes must live in StyleSheet.create; inline styles cannot declare them on the web.
+const enter = (from: Record<string, unknown>, duration: number) =>
+  ({
+    animationKeyframes: [{ from, to: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }] } }],
+    animationDuration: `${duration}ms`,
+    animationTimingFunction: 'cubic-bezier(.22,1,.36,1)',
+    animationFillMode: 'both',
+  }) as unknown as ViewStyle;
+export const entrance =
+  Platform.OS === 'web'
+    ? StyleSheet.create({
+        fade: {
+          animationKeyframes: [{ from: { opacity: 0 }, to: { opacity: 1 } }],
+          animationDuration: '260ms',
+          animationTimingFunction: 'ease-out',
+          animationFillMode: 'both',
+        } as unknown as ViewStyle,
+        rise: enter({ opacity: 0, transform: [{ translateY: 34 }, { scale: 1 }] }, 380),
+        pop: enter({ opacity: 0, transform: [{ translateY: 12 }, { scale: 0.97 }] }, 320),
+      })
+    : null;
+
+export function useReducedMotion() {
+  const [reduced, setReduced] = React.useState(
+    () =>
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  );
+  React.useEffect(() => {
+    if (Platform.OS === 'web') {
+      const query = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+      if (!query) return;
+      const update = () => setReduced(query.matches);
+      query.addEventListener('change', update);
+      return () => query.removeEventListener('change', update);
+    }
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((value) => {
+        if (active) setReduced(value);
+      })
+      .catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduced);
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
+  return reduced;
+}
+
+// A theme change the user just asked for gets the circular reveal; synced changes cross-fade.
+let themeIntentAt = 0;
+export function markThemeIntent() {
+  themeIntentAt = Date.now();
+}
+
+export function ThemeToggle({ box, onToggle }: { box: number; onToggle: () => void }) {
+  const { c } = useApp();
+  const reduced = useReducedMotion();
+  const turn = React.useRef(new Animated.Value(c.night ? 1 : 0)).current;
+  React.useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (reduced) {
+      turn.setValue(c.night ? 1 : 0);
+      return;
+    }
+    const motion = Animated.spring(turn, {
+      toValue: c.night ? 1 : 0,
+      friction: 6,
+      tension: 70,
+      useNativeDriver: true,
+    });
+    motion.start();
+    return () => motion.stop();
+  }, [c.night, reduced, turn]);
+  // On the web the icons swap with CSS transitions: the outgoing one spins away and shrinks,
+  // the incoming one springs in. Native drives the same motion with one Animated value.
+  const webGlyph = (shown: boolean, away: string) => [
+    {
+      opacity: shown ? 1 : 0,
+      transform: [{ rotate: shown ? '0deg' : away }, { scale: shown ? 1 : 0.3 }],
+    },
+    web({
+      transitionProperty: 'transform, opacity',
+      transitionDuration: reduced ? '0ms' : '640ms, 300ms',
+      transitionDelay: shown && !reduced ? '70ms' : '0ms',
+      transitionTimingFunction: 'cubic-bezier(.34,1.56,.64,1), ease-out',
+    }),
+  ];
+  const sun =
+    Platform.OS === 'web'
+      ? webGlyph(c.night, '-120deg')
+      : {
+          opacity: turn.interpolate({
+            inputRange: [0.3, 1],
+            outputRange: [0, 1],
+            extrapolate: 'clamp',
+          }),
+          transform: [
+            { rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['-120deg', '0deg'] }) },
+            { scale: turn.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }) },
+          ],
+        };
+  const moon =
+    Platform.OS === 'web'
+      ? webGlyph(!c.night, '120deg')
+      : {
+          opacity: turn.interpolate({
+            inputRange: [0, 0.7],
+            outputRange: [1, 0],
+            extrapolate: 'clamp',
+          }),
+          transform: [
+            { rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '120deg'] }) },
+            { scale: turn.interpolate({ inputRange: [0, 1], outputRange: [1, 0.3] }) },
+          ],
+        };
+  return (
+    <Press
+      label="Toggle theme"
+      hover={c.hover}
+      onPress={() => {
+        markThemeIntent();
+        onToggle();
+      }}
+      style={[styles.center, { width: box, height: box, borderRadius: Math.min(12, box / 2) }]}
+    >
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, sun]}>
+        <Sun size={18} color={c.ink} strokeWidth={2} />
+      </Animated.View>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, moon]}>
+        <Moon size={18} color={c.ink} strokeWidth={2} />
+      </Animated.View>
+    </Press>
+  );
+}
+
+type Point = { x: number; y: number };
+// Start the reveal where the user clicked, or from the focused control after keyboard use.
+function revealOrigin(pointer: (Point & { at: number }) | null): Point {
+  if (pointer && Date.now() - pointer.at < 2000) return pointer;
+  const focused = document.activeElement;
+  if (focused instanceof HTMLElement && focused !== document.body) {
+    const box = focused.getBoundingClientRect();
+    if (box.width && box.height) return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  }
+  return { x: window.innerWidth - 60, y: 32 };
+}
 
 export function Ring({
   size,
@@ -579,6 +780,7 @@ export function usePalette(night: boolean) {
   const shown = React.useRef(night);
   const reduced = React.useRef(false);
   const complete = React.useRef<(() => void) | null>(null);
+  const pointer = React.useRef<(Point & { at: number }) | null>(null);
   const veil = React.useRef(new Animated.Value(0)).current;
   React.useLayoutEffect(() => {
     if (Platform.OS !== 'web') {
@@ -601,13 +803,24 @@ export function usePalette(night: boolean) {
           transition-property:background-color,color,border-color,box-shadow,fill,stroke;
           transition-timing-function:cubic-bezier(.33,0,.18,1);transition-duration:360ms;
         }
+        html.spark-reveal::view-transition-old(root),html.spark-reveal::view-transition-new(root){
+          animation:none;mix-blend-mode:normal;
+        }
+        html.spark-reveal::view-transition-old(root){z-index:1}
+        html.spark-reveal::view-transition-new(root){z-index:2}
       }
       @media (prefers-reduced-motion:reduce){::view-transition-group(root),::view-transition-new(root),::view-transition-old(root){animation:none!important}}
     `;
     document.head.appendChild(css);
+    const remember = (event: PointerEvent) => {
+      pointer.current = { x: event.clientX, y: event.clientY, at: Date.now() };
+    };
+    window.addEventListener('pointerdown', remember, true);
     return () => {
       css.remove();
+      window.removeEventListener('pointerdown', remember, true);
       document.documentElement.classList.remove('spark-color-fade');
+      document.documentElement.classList.remove('spark-reveal');
       document.documentElement.style.colorScheme = '';
       document.body.style.backgroundColor = light.base;
       document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light.base);
@@ -636,6 +849,12 @@ export function usePalette(night: boolean) {
       }
       if (typeof document.startViewTransition === 'function') {
         let cancelled = false;
+        const root = document.documentElement;
+        // Requested switches grow the new theme out of the control that was used.
+        const origin = Date.now() - themeIntentAt < 1500 ? revealOrigin(pointer.current) : null;
+        themeIntentAt = 0;
+        if (origin) root.classList.add('spark-reveal');
+        const settle = () => root.classList.remove('spark-reveal');
         const transition = document.startViewTransition(
           () =>
             new Promise<void>((resolve) => {
@@ -649,12 +868,35 @@ export function usePalette(night: boolean) {
               setTimeout(resolve, 160);
             }),
         );
-        transition.ready.catch(() => {});
-        transition.finished.catch(() => {
+        transition.ready
+          .then(() => {
+            if (!origin) return;
+            const radius = Math.hypot(
+              Math.max(origin.x, window.innerWidth - origin.x),
+              Math.max(origin.y, window.innerHeight - origin.y),
+            );
+            root.animate(
+              {
+                clipPath: [
+                  `circle(0px at ${origin.x}px ${origin.y}px)`,
+                  `circle(${radius}px at ${origin.x}px ${origin.y}px)`,
+                ],
+              },
+              {
+                duration: 700,
+                easing: 'cubic-bezier(.65,0,.35,1)',
+                pseudoElement: '::view-transition-new(root)',
+              },
+            );
+          })
+          .catch(settle);
+        transition.finished.then(settle, () => {
+          settle();
           if (!cancelled) show(night);
         });
         return () => {
           cancelled = true;
+          settle();
           complete.current?.();
           complete.current = null;
           transition.skipTransition();

@@ -513,8 +513,8 @@ function LearningCard() {
     <Card
       gap={12}
       style={{
-        backgroundColor: c.night ? c.paper : '#fff9ee',
-        borderColor: c.night ? c.rule : '#f1e7d3',
+        backgroundColor: c.night ? c.glass : 'rgba(255,249,238,0.74)',
+        borderColor: c.night ? c.edge : 'rgba(232,214,184,0.72)',
       }}
     >
       <Row>

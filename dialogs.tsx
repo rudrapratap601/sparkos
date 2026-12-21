@@ -64,10 +64,14 @@ import {
   Choices,
   NativeVeil,
   Col,
+  entrance,
   Field,
+  frost,
+  gloss,
   Heading,
   IconBtn,
   Line,
+  markThemeIntent,
   Pill,
   Press,
   Row,
@@ -75,6 +79,7 @@ import {
   Txt,
   styles,
   useApp,
+  useReducedMotion,
   type Dialog,
 } from './ui';
 import { FlowTimer, FlowSummary } from './flow';
@@ -103,15 +108,23 @@ const modalTitles: Record<Dialog['kind'], string> = {
 function Sheet({ children }: Body) {
   const { popup, c, close } = useApp();
   const { width, height } = useWindowDimensions();
+  const reduced = useReducedMotion();
   if (!popup) return null;
   const narrow = width < 580;
+  const motion = !reduced && entrance;
   return (
-    <Modal animationType="fade" transparent visible onRequestClose={close} statusBarTranslucent>
+    // The web animates the backdrop and panel separately so their blur never drops out mid-fade.
+    <Modal
+      animationType={Platform.OS === 'web' ? 'none' : 'fade'}
+      transparent
+      visible
+      onRequestClose={close}
+      statusBarTranslucent
+    >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{
           flex: 1,
-          backgroundColor: 'rgba(24,18,14,.49)',
           alignItems: 'center',
           justifyContent: narrow ? 'flex-end' : 'center',
         }}
@@ -119,20 +132,39 @@ function Sheet({ children }: Body) {
         <Pressable
           accessibilityLabel="Dismiss"
           onPress={close}
-          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+          style={[
+            {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: c.night ? 'rgba(8,6,5,.54)' : 'rgba(38,27,19,.34)',
+            },
+            frost(6, 115),
+            motion && motion.fade,
+          ]}
         />
         <View
-          style={{
-            width: '100%',
-            maxWidth: 555,
-            maxHeight: height * (narrow ? 0.91 : 0.9),
-            backgroundColor: c.paper,
-            borderTopLeftRadius: 24,
-            borderTopRightRadius: 24,
-            borderBottomRightRadius: narrow ? 0 : 24,
-            borderBottomLeftRadius: narrow ? 0 : 24,
-            overflow: 'hidden',
-          }}
+          style={[
+            {
+              width: '100%',
+              maxWidth: 555,
+              maxHeight: height * (narrow ? 0.91 : 0.9),
+              backgroundColor: c.glassSheet,
+              borderWidth: 1,
+              borderColor: c.edge,
+              boxShadow: c.float,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              borderBottomRightRadius: narrow ? 0 : 24,
+              borderBottomLeftRadius: narrow ? 0 : 24,
+              overflow: 'hidden',
+            },
+            frost(30, 180),
+            gloss(c),
+            motion && (narrow ? motion.rise : motion.pop),
+          ]}
         >
           <Row
             style={{
@@ -214,8 +246,8 @@ function Option({
         padding: 13,
         borderRadius: 15,
         borderWidth: 1,
-        borderColor: active ? c.accent : c.rule,
-        backgroundColor: active ? c.mint : c.paper,
+        borderColor: active ? c.accent : c.edge,
+        backgroundColor: active ? c.mint : c.chip,
       }}
     >
       <Row gap={12}>
@@ -577,7 +609,10 @@ function Settings() {
       <Choices
         value={db.dark ? 'Dark' : 'Light'}
         options={['Light', 'Dark']}
-        onPick={(option) => change((s) => ({ ...s, dark: option === 'Dark' }))}
+        onPick={(option) => {
+          markThemeIntent();
+          change((s) => ({ ...s, dark: option === 'Dark' }));
+        }}
       />
       <Field
         label="Greeting name · this device"

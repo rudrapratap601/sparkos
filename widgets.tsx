@@ -45,6 +45,7 @@ import {
   Card,
   Col,
   Display,
+  gloss,
   IconBtn,
   Line,
   Press,
@@ -574,7 +575,14 @@ export function HabitsMini() {
       hover={c.wash}
       style={[
         styles.card,
-        { padding: 14, backgroundColor: c.paper, borderColor: c.rule, marginBottom: 9 },
+        {
+          padding: 14,
+          backgroundColor: c.glass,
+          borderColor: c.edge,
+          boxShadow: c.lift,
+          marginBottom: 9,
+        },
+        gloss(c),
       ]}
     >
       <Row gap={6}>

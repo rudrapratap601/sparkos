@@ -340,7 +340,7 @@ export function Coach() {
                 paddingHorizontal: 9,
                 paddingVertical: 8,
                 borderRadius: 12,
-                backgroundColor: d === selected ? c.wash : c.paper,
+                backgroundColor: d === selected ? c.wash : c.chip,
                 borderWidth: 1,
                 borderColor: d === selected ? d.color : c.rule,
               }}

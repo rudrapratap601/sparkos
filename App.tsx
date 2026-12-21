@@ -1,14 +1,28 @@
 import { SessionTools } from './flow';
 import { HabitsMini } from './widgets';
-import React, { useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Image,
   Platform,
   ScrollView,
   StyleSheet,
   View,
   useWindowDimensions,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -41,11 +55,9 @@ import {
   Clock3,
   House,
   Laptop,
-  Moon,
   Plus,
   Settings2,
   Smartphone,
-  Sun,
   Target,
   type LucideIcon,
 } from 'lucide-react-native';
@@ -57,6 +69,8 @@ import {
   Caption,
   Col,
   Display,
+  frost,
+  gloss,
   NativeVeil,
   usePalette,
   IconBtn,
@@ -65,8 +79,11 @@ import {
   Press,
   Row,
   styles,
+  ThemeToggle,
   Txt,
   useApp,
+  useReducedMotion,
+  web,
   type Dialog,
 } from './ui';
 import Screens from './screens';
@@ -115,11 +132,8 @@ function Nav() {
     <View
       style={{
         flexDirection: mobile ? 'row' : 'column',
-        gap: mobile ? 0 : 4,
-        backgroundColor: mobile ? c.paper : 'transparent',
-        borderColor: c.rule,
-        borderTopWidth: mobile ? 1 : 0,
-        paddingVertical: mobile ? 7 : 0,
+        gap: mobile ? 2 : 4,
+        padding: mobile ? 6 : 0,
       }}
     >
       {sections.map(([name, Icon]) => {
@@ -130,20 +144,20 @@ function Nav() {
             key={name}
             label={name}
             onPress={() => navigate(name)}
-            hover={selected ? c.paper : c.wash}
+            hover={selected ? c.chip : c.hover}
             style={{
               flex: mobile ? 1 : undefined,
               flexDirection: mobile ? 'column' : 'row',
               alignItems: 'center',
               justifyContent: compact ? 'center' : 'flex-start',
-              gap: mobile ? 4 : 11,
-              borderRadius: 10,
-              paddingVertical: mobile ? 3 : 10,
+              gap: mobile ? 3 : 11,
+              borderRadius: mobile ? 17 : 10,
+              paddingVertical: mobile ? 6 : 10,
               paddingHorizontal: compact || mobile ? 0 : 12,
-              backgroundColor: !mobile && selected ? c.paper : undefined,
-              borderWidth: mobile ? 0 : 1,
-              borderColor: selected ? c.rule : 'transparent',
-              boxShadow: !mobile && selected ? '0 2px 4px rgba(42,30,20,.035)' : 'none',
+              backgroundColor: selected ? c.chip : undefined,
+              borderWidth: 1,
+              borderColor: selected ? c.edge : 'transparent',
+              boxShadow: selected ? c.lift : 'none',
             }}
           >
             <Icon
@@ -168,16 +182,19 @@ function Sidebar() {
   const { height } = useWindowDimensions();
   return (
     <Col
-      style={{
-        width: compact ? 70 : 202,
-        backgroundColor: c.side,
-        borderRightWidth: 1,
-        borderColor: c.rule,
-        paddingHorizontal: compact ? 10 : 12,
-        paddingTop: 19,
-        paddingBottom: 16,
-        boxShadow: '3px 0 22px rgba(54,36,23,.035)',
-      }}
+      style={[
+        {
+          width: compact ? 70 : 202,
+          backgroundColor: c.glassBar,
+          borderRightWidth: 1,
+          borderColor: c.edge,
+          paddingHorizontal: compact ? 10 : 12,
+          paddingTop: 19,
+          paddingBottom: 16,
+          boxShadow: c.night ? '6px 0 30px rgba(0,0,0,.22)' : '6px 0 30px rgba(54,36,23,.05)',
+        },
+        frost(18, 150),
+      ]}
     >
       <Brand />
       <ScrollView
@@ -199,7 +216,7 @@ function Sidebar() {
             <Press
               label="Add a block"
               onPress={() => open({ kind: 'task' })}
-              hover={c.wash}
+              hover={c.hover}
               style={{ paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10 }}
             >
               <Row gap={11}>
@@ -212,7 +229,7 @@ function Sidebar() {
             <Press
               label="Daily journal"
               onPress={() => open({ kind: 'note' })}
-              hover={c.wash}
+              hover={c.hover}
               style={{ paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10 }}
             >
               <Row gap={11}>
@@ -228,7 +245,7 @@ function Sidebar() {
       {!compact && height > 545 && <HabitsMini />}
       <Press
         label="Settings"
-        hover={c.wash}
+        hover={c.hover}
         onPress={() => open({ kind: 'settings' })}
         style={{ padding: 12, borderRadius: 9 }}
       >
@@ -283,27 +300,78 @@ function Sidebar() {
     </Col>
   );
 }
-function Glow() {
+// Soft colour fields behind every panel. The glass layers above pick up their warmth.
+function Ambient() {
   const { c } = useApp();
+  const night = c.night;
+  // Placed behind the card columns, not only the corners, so the glass has colour to frost.
+  const fields = [
+    {
+      id: 'copper',
+      cx: '18%',
+      cy: '2%',
+      rx: '44%',
+      ry: '42%',
+      color: c.shade,
+      alpha: night ? 0.36 : 0.72,
+    },
+    {
+      id: 'sage',
+      cx: '94%',
+      cy: '24%',
+      rx: '36%',
+      ry: '48%',
+      color: night ? '#2e4a3c' : '#c4dbca',
+      alpha: night ? 0.52 : 0.78,
+    },
+    {
+      id: 'blush',
+      cx: '56%',
+      cy: '50%',
+      rx: '30%',
+      ry: '34%',
+      color: night ? '#4a2f22' : '#f6dccb',
+      alpha: night ? 0.24 : 0.5,
+    },
+    {
+      id: 'lilac',
+      cx: '28%',
+      cy: '94%',
+      rx: '42%',
+      ry: '40%',
+      color: night ? '#3a2c46' : '#e2d1ec',
+      alpha: night ? 0.52 : 0.72,
+    },
+    {
+      id: 'amber',
+      cx: '100%',
+      cy: '102%',
+      rx: '38%',
+      ry: '42%',
+      color: c.glow,
+      alpha: night ? 0.28 : 0.52,
+    },
+  ];
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       <Svg height="100%" width="100%">
         <Defs>
-          <RadialGradient id="morning" cx="0%" cy="3%" rx="47%" ry="43%">
-            <Stop offset="0" stopColor={c.shade} stopOpacity={c.night ? 0.28 : 0.51} />
-            <Stop offset="1" stopColor={c.shade} stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient id="daylight" cx="91%" cy="8%" rx="34%" ry="44%">
-            <Stop offset="0" stopColor={c.glow} stopOpacity={c.night ? 0.17 : 0.25} />
-            <Stop offset="1" stopColor={c.glow} stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient id="evening" cx="105%" cy="100%" rx="37%" ry="48%">
-            <Stop offset="0" stopColor={c.glow} stopOpacity={c.night ? 0.2 : 0.23} />
-            <Stop offset="1" stopColor={c.glow} stopOpacity={0} />
-          </RadialGradient>
+          {fields.map((field) => (
+            <RadialGradient
+              key={field.id}
+              id={`ambient-${field.id}`}
+              cx={field.cx}
+              cy={field.cy}
+              rx={field.rx}
+              ry={field.ry}
+            >
+              <Stop offset="0" stopColor={field.color} stopOpacity={field.alpha} />
+              <Stop offset="1" stopColor={field.color} stopOpacity={0} />
+            </RadialGradient>
+          ))}
         </Defs>
-        {['morning', 'daylight', 'evening'].map((id) => (
-          <Rect key={id} width="100%" height="100%" fill={`url(#${id})`} />
+        {fields.map((field) => (
+          <Rect key={field.id} width="100%" height="100%" fill={`url(#ambient-${field.id})`} />
         ))}
       </Svg>
     </View>
@@ -325,20 +393,7 @@ function Toolbar({ collapse, collapsed }: { collapse: () => void; collapsed: boo
     return () => window.removeEventListener('keydown', keypress);
   }, [popup, open]);
   return (
-    <Row
-      gap={mobile ? 3 : 12}
-      style={{
-        borderRadius: 15,
-        borderWidth: 1,
-        borderColor: c.rule,
-        backgroundColor: c.night ? 'rgba(37,32,28,.96)' : 'rgba(255,253,250,.93)',
-        paddingHorizontal: mobile ? 7 : 12,
-        paddingVertical: 6,
-        boxShadow: c.night
-          ? '0 4px 16px rgba(0,0,0,.12)'
-          : '0 5px 16px rgba(63,43,30,.065),0 1px 3px rgba(63,43,30,.045)',
-      }}
-    >
+    <Row gap={mobile ? 3 : 12} style={{ paddingHorizontal: mobile ? 7 : 12, paddingVertical: 6 }}>
       {mobile ? (
         <Row flex={1} gap={7} style={{ paddingLeft: 3 }}>
           <Image
@@ -383,7 +438,7 @@ function Toolbar({ collapse, collapsed }: { collapse: () => void; collapsed: boo
         <Press
           label="Home mode"
           onPress={() => open({ kind: 'mode' })}
-          hover={c.wash}
+          hover={c.hover}
           style={{ paddingHorizontal: 8, paddingVertical: 9, borderRadius: 8 }}
         >
           <Row gap={5}>
@@ -407,15 +462,15 @@ function Toolbar({ collapse, collapsed }: { collapse: () => void; collapsed: boo
           <Press
             label="Search SPARK OS"
             onPress={() => open({ kind: 'search' })}
-            hover={c.wash}
+            hover={c.hover}
             style={{
               width: width < 1040 ? 230 : 272,
               borderRadius: 9,
               paddingHorizontal: 10,
               height: 34,
               borderWidth: 1,
-              borderColor: c.rule,
-              backgroundColor: c.paper,
+              borderColor: c.edge,
+              backgroundColor: c.chip,
             }}
           >
             <Row gap={8} flex={1}>
@@ -457,14 +512,7 @@ function Toolbar({ collapse, collapsed }: { collapse: () => void; collapsed: boo
           </Press>
         </>
       )}
-      <IconBtn
-        icon={c.night ? Sun : Moon}
-        label="Toggle theme"
-        color={c.ink}
-        size={18}
-        box={mobile ? 35 : 32}
-        onPress={() => change((s) => ({ ...s, dark: !s.dark }))}
-      />
+      <ThemeToggle box={mobile ? 35 : 32} onToggle={() => change((s) => ({ ...s, dark: !s.dark }))} />
       {mobile && (
         <IconBtn
           icon={Settings2}
@@ -546,15 +594,16 @@ function Header() {
             <Press
               label="Home mode"
               onPress={() => open({ kind: 'mode' })}
-              hover={c.wash}
+              hover={c.hover}
               style={{
                 borderWidth: 1,
-                borderColor: c.rule,
+                borderColor: c.edge,
                 paddingHorizontal: 12,
-                backgroundColor: c.paper,
+                backgroundColor: c.chip,
                 borderRadius: 9,
                 height: 39,
                 justifyContent: 'center',
+                boxShadow: c.lift,
               }}
             >
               <Row gap={7}>
@@ -617,6 +666,115 @@ function Header() {
   );
 }
 
+type Bars = {
+  hidden: () => boolean;
+  set: (hidden: boolean) => void;
+  subscribe: (listener: () => void) => () => void;
+};
+// The hidden flag lives outside React state so scrolling re-renders only the two bars.
+function createBars(): Bars {
+  let hidden = false;
+  const listeners = new Set<() => void>();
+  return {
+    hidden: () => hidden,
+    set(next) {
+      if (next === hidden) return;
+      hidden = next;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+// A frosted bar that glides away while you scroll down and drifts back when you scroll up.
+function Floating({
+  bars,
+  edge,
+  distance,
+  onSize,
+  scroller,
+  style,
+  children,
+}: {
+  bars: Bars;
+  edge: 'top' | 'bottom';
+  distance: number;
+  onSize: (height: number) => void;
+  scroller: () => HTMLElement | null;
+  style: StyleProp<ViewStyle>;
+  children: React.ReactNode;
+}) {
+  const hidden = useSyncExternalStore(bars.subscribe, bars.hidden, bars.hidden);
+  const reduced = useReducedMotion();
+  const shift = useRef(new Animated.Value(0)).current;
+  const node = useRef<React.ComponentRef<typeof View>>(null);
+  const offset = edge === 'top' ? -distance : distance;
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      // While hidden, its buttons leave the tab order and the accessibility tree.
+      (node.current as unknown as HTMLElement | null)?.toggleAttribute?.('inert', hidden);
+      return;
+    }
+    const motion = Animated.timing(shift, {
+      toValue: hidden ? 1 : 0,
+      duration: reduced ? 0 : hidden ? 680 : 560,
+      easing: hidden ? Easing.bezier(0.45, 0, 0.2, 1) : Easing.bezier(0.2, 0.75, 0.25, 1),
+      useNativeDriver: true,
+    });
+    motion.start();
+    return () => motion.stop();
+  }, [hidden, reduced, shift]);
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    // The bar floats above the page, so pass mouse-wheel scrolling through to the page.
+    const element = node.current as unknown as HTMLElement | null;
+    const forward = (event: WheelEvent) => {
+      const page = scroller();
+      if (!page || event.ctrlKey) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? page.clientHeight : 1;
+      page.scrollBy({ top: event.deltaY * unit, left: 0 });
+    };
+    element?.addEventListener('wheel', forward, { passive: true });
+    return () => element?.removeEventListener('wheel', forward);
+  }, [scroller]);
+  // The web uses CSS transitions so the compositor animates even while scripts are busy.
+  // Leaving is unhurried (ease-in-out, fading across the whole slide); returning eases out.
+  const motion =
+    Platform.OS === 'web'
+      ? [
+          { opacity: hidden ? 0 : 1, transform: [{ translateY: hidden ? offset : 0 }] },
+          web({
+            transitionProperty: 'transform, opacity',
+            transitionDuration: reduced ? '0ms' : hidden ? '680ms, 620ms' : '560ms, 420ms',
+            transitionTimingFunction: hidden
+              ? 'cubic-bezier(.45,0,.2,1), cubic-bezier(.4,0,.6,1)'
+              : 'cubic-bezier(.2,.75,.25,1), ease-out',
+          }),
+        ]
+      : {
+          opacity: shift.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
+          transform: [
+            { translateY: shift.interpolate({ inputRange: [0, 1], outputRange: [0, offset] }) },
+          ],
+        };
+  return (
+    <Animated.View
+      ref={node}
+      aria-hidden={hidden}
+      pointerEvents={hidden ? 'none' : 'auto'}
+      onLayout={(event: LayoutChangeEvent) => onSize(Math.round(event.nativeEvent.layout.height))}
+      style={[style, motion]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 function Frame() {
   const link = useLink();
   const { c, db, mobile, tab, day, now, open, saveError } = useApp();
@@ -625,34 +783,73 @@ function Frame() {
   const small = width < 570;
   const [collapsed, fold] = useState(false);
   const narrow = width < 1110;
+  const padTop = small ? 10 : 12;
+  const padX = small ? 15 : width < 1250 ? 22 : 35;
+  const spacing = small ? 15 : 19;
+  const maxWidth = tab === 'Plan' ? 1460 : 1296;
+  const [barHeight, setBarHeight] = useState(48);
+  const [navHeight, setNavHeight] = useState(62);
+  const bars = useMemo(createBars, []);
+  const travel = useRef({ last: 0, distance: 0 });
+  const scroller = useCallback(
+    () => (scroll.current?.getScrollableNode() as HTMLElement | undefined) ?? null,
+    [],
+  );
+  const onScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const state = travel.current;
+      const y = contentOffset.y;
+      const delta = y - state.last;
+      state.last = y;
+      // Bars always show near the top; overscroll past the end (iOS bounce) changes nothing.
+      if (y < 64) {
+        state.distance = 0;
+        bars.set(false);
+        return;
+      }
+      if (!delta || y + layoutMeasurement.height > contentSize.height + 1) return;
+      // Count travel in one direction so small jitters do not flicker the bars.
+      if (delta > 0 !== state.distance > 0) state.distance = 0;
+      state.distance += delta;
+      if (state.distance > 32) bars.set(true);
+      else if (state.distance < -20) bars.set(false);
+    },
+    [bars],
+  );
   useEffect(() => {
     scroll.current?.scrollTo({ y: 0, animated: false });
-  }, [tab, day]);
+    travel.current = { last: 0, distance: 0 };
+    bars.set(false);
+  }, [tab, day, bars]);
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: c.base }]}>
       <StatusBar style={c.night ? 'light' : 'dark'} />
+      <Ambient />
       <Row gap={0} flex={1} style={{ alignItems: 'stretch' }}>
         {!mobile && (narrow || !collapsed) && <Sidebar />}
         <Col flex={1}>
-          <Glow />
           <ScrollView
             ref={scroll}
+            testID="main-scroll"
             style={styles.flex}
+            onScroll={onScroll}
+            scrollEventThrottle={16}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
             <Col
-              gap={small ? 15 : 19}
+              gap={spacing}
               style={{
-                maxWidth: tab === 'Plan' ? 1460 : 1296,
+                maxWidth,
                 width: '100%',
                 alignSelf: 'center',
-                paddingTop: small ? 10 : 12,
-                paddingHorizontal: small ? 15 : width < 1250 ? 22 : 35,
-                paddingBottom: 32,
+                // The floating bars overlay the page, so reserve their space here.
+                paddingTop: padTop + barHeight + spacing,
+                paddingHorizontal: padX,
+                paddingBottom: 32 + (mobile ? navHeight + 10 : 0),
               }}
             >
-              <Toolbar collapsed={collapsed} collapse={() => fold((v) => !v)} />
               <Header />
               {link &&
                 (!!link.conflicts.length ||
@@ -720,7 +917,68 @@ function Frame() {
               )}
             </Col>
           </ScrollView>
-          {mobile && <Nav />}
+          <View
+            pointerEvents="box-none"
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              alignItems: 'center',
+              paddingTop: padTop,
+              paddingHorizontal: padX,
+            }}
+          >
+            <Floating
+              bars={bars}
+              edge="top"
+              distance={barHeight + padTop + 28}
+              onSize={setBarHeight}
+              scroller={scroller}
+              style={[
+                {
+                  width: '100%',
+                  maxWidth: maxWidth - padX * 2,
+                  borderRadius: 16,
+                  borderWidth: 1,
+                  borderColor: c.edge,
+                  backgroundColor: c.glassBar,
+                  boxShadow: c.float,
+                },
+                frost(22, 180),
+                gloss(c),
+              ]}
+            >
+              <Toolbar collapsed={collapsed} collapse={() => fold((v) => !v)} />
+            </Floating>
+          </View>
+          {mobile && (
+            <View
+              pointerEvents="box-none"
+              style={{ position: 'absolute', left: 12, right: 12, bottom: 10 }}
+            >
+              <Floating
+                bars={bars}
+                edge="bottom"
+                distance={navHeight + 34}
+                onSize={setNavHeight}
+                scroller={scroller}
+                style={[
+                  {
+                    borderRadius: 24,
+                    borderWidth: 1,
+                    borderColor: c.edge,
+                    backgroundColor: c.glassBar,
+                    boxShadow: c.float,
+                  },
+                  frost(22, 180),
+                  gloss(c),
+                ]}
+              >
+                <Nav />
+              </Floating>
+            </View>
+          )}
         </Col>
       </Row>
       <Dialogs />

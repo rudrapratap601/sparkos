@@ -159,6 +159,17 @@ test('a skipped or late check is never scored incorrect; editing a result does n
 });
 
 // These optional end-to-end tests require the local preview and an installed Chrome.
+// The floating bars hide while the page scrolls down and leave the accessibility tree.
+// Like a person, scroll up a little to bring them back before pressing a bar button.
+async function press(page, name) {
+  const target = page.getByRole('button', { name, exact: true }).first();
+  if (!(await target.count())) {
+    await page.evaluate(() =>
+      document.querySelector('[data-testid="main-scroll"]')?.scrollBy({ top: -480 }),
+    );
+  }
+  await target.click();
+}
 if (process.env.SPARK_BROWSER_TEST === '1') {
   const { chromium } = await import('playwright-core');
   for (const [width, height] of [
@@ -182,7 +193,7 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
             if (req.url().startsWith('http') && new URL(req.url()).origin !== base)
               away.push(req.url());
           });
-          const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
+          const click = (name) => press(page, name);
           const field = (label) => page.getByLabel(label, { exact: true }).first();
           const see = (text) =>
             page.getByText(text, { exact: true }).first().waitFor({ state: 'visible' });
@@ -339,7 +350,7 @@ test('repeats have independent identities and cross weekends or year boundaries'
 if (process.env.SPARK_BROWSER_TEST === '1') {
   const { chromium } = await import('playwright-core');
   const base = 'http://127.0.0.1:4381/';
-  const button = (page, name) => page.getByRole('button', { name, exact: true }).first().click();
+  const button = (page, name) => press(page, name);
   const field = (page, label) => page.getByLabel(label, { exact: true }).first();
   async function workspace(browser, touch = false) {
     const context = await browser.newContext({

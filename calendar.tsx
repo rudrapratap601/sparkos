@@ -46,7 +46,10 @@ import {
   Btn,
   Card,
   Col,
+  entrance,
   Field,
+  frost,
+  gloss,
   IconBtn,
   Line,
   Pill,
@@ -54,6 +57,7 @@ import {
   Row,
   Txt,
   useApp,
+  useReducedMotion,
   styles,
   type Colors,
 } from './ui';
@@ -883,23 +887,40 @@ function Overlay({
 }) {
   const { c } = useApp();
   const { height } = useWindowDimensions();
+  const motion = !useReducedMotion() && entrance;
   return (
     <Modal transparent visible onRequestClose={dismiss}>
-      <View style={[styles.center, { flex: 1, backgroundColor: 'rgba(28,21,17,.47)', padding: 17 }]}>
+      <View style={[styles.center, { flex: 1, padding: 17 }]}>
         <Pressable
           accessibilityLabel="Dismiss calendar details"
           onPress={dismiss}
-          style={{ position: 'absolute', inset: 0 }}
+          style={[
+            {
+              position: 'absolute',
+              inset: 0,
+              backgroundColor: c.night ? 'rgba(8,6,5,.54)' : 'rgba(38,27,19,.34)',
+            },
+            frost(6, 115),
+            motion && motion.fade,
+          ]}
         />
         <ScrollView
-          style={{
-            maxWidth: 440,
-            width: '100%',
-            maxHeight: height * 0.87,
-            flexGrow: 0,
-            backgroundColor: c.paper,
-            borderRadius: 19,
-          }}
+          style={[
+            {
+              maxWidth: 440,
+              width: '100%',
+              maxHeight: height * 0.87,
+              flexGrow: 0,
+              backgroundColor: c.glassSheet,
+              borderRadius: 19,
+              borderWidth: 1,
+              borderColor: c.edge,
+              boxShadow: c.float,
+            },
+            frost(30, 180),
+            gloss(c),
+            motion && motion.pop,
+          ]}
           contentContainerStyle={{ padding: 21, gap: 16 }}
           keyboardShouldPersistTaps="handled"
         >
@@ -1040,9 +1061,9 @@ export default function CalendarBoard({ children }: { children: React.ReactNode 
           style={{
             padding: 4,
             borderRadius: 13,
-            backgroundColor: c.paper,
+            backgroundColor: c.chip,
             borderWidth: 1,
-            borderColor: c.rule,
+            borderColor: c.edge,
           }}
         >
           {views.map((name) => (

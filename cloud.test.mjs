@@ -10,7 +10,16 @@ import { serve } from './preview.mjs';
 import { createSpark, hashPassword } from './server/spark.mjs';
 
 const host = 'http://127.0.0.1:4491';
-const click = (page, name) => page.getByRole('button', { name, exact: true }).first().click();
+// Floating bars hide while scrolling down; scroll up a little to reach them, as a person would.
+async function click(page, name) {
+  const target = page.getByRole('button', { name, exact: true }).first();
+  if (!(await target.count())) {
+    await page.evaluate(() =>
+      document.querySelector('[data-testid="main-scroll"]')?.scrollBy({ top: -480 }),
+    );
+  }
+  await target.click();
+}
 const button = (page, name) => page.getByRole('button', { name, exact: true }).first();
 const fill = (page, name, value) => page.getByLabel(name, { exact: true }).first().fill(value);
 const see = (page, text) => page.getByText(text, { exact: true }).first().waitFor();
