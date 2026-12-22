@@ -66,7 +66,7 @@ SPARK's recommendations are computed locally by rules and work without AI. Groq 
 | Device-only reflections | Stay on that browser or installation. Never sent to the server, Groq, exports or restore points. |
 | A reflection you explicitly sync | **Reflection → Sync this reflection → Confirm**. Stored with the workspace; **Stop syncing this note** keeps a local copy and removes it from the account on the next sync. Never sent to Groq. |
 | Restore points | Up to 30 in `spark.snapshots`: the first change of each UTC day, manual points and a safety copy before every restore. Reflections, synced notes and running timers are excluded. |
-| Dismissed recommendations, AI consent, greeting name, shield sites, whether achievements show | Local to the device. |
+| Dismissed recommendations, AI consent, greeting name, study timing, shield sites, whether achievements show | Local to the device. |
 
 ### Sync, conflicts and recovery
 
@@ -80,7 +80,8 @@ SPARK's recommendations are computed locally by rules and work without AI. Groq 
 - **Recommended for you** — the top three items from the recommendation engine, each with one action button, the reason and an evidence label. Dismiss hides an item until tomorrow. **Review** lists everything.
 - **Clock and motivation** — live time, how much of your waking day remains (from your routine), and a daily quote; tap refresh for another.
 - **Daily habits** — one-tap **+step** and **✓ complete**, streaks and a 7-day strip per habit. The sidebar shows today's habit count.
-- **Log session** — StudyOS is your Pomodoro timer, so SPARK no longer shows one on the dashboard. After a StudyOS session, tap **Log session** to record minutes, optional distraction/idle minutes, the study method and tomorrow's recall question. **Start focus** still opens SPARK's own optional session timer with music and the desktop shield.
+- **Logging time (StudyOS timing, the default)** — time your sessions in StudyOS (the home card's **Open StudyOS**). When you finish a goal activity, tick it (or tap its clock): SPARK asks **how long did you work on it?** with the planned time pre-filled and quick choices (30 min to 2 h). **Done · log** records the time as study time for its goal and roadmap item and marks it done; **Log time, keep it open** records partial work; **Done without logging time** just ticks it. Responsibilities tick straight away. **More options** opens the full **Log session** form (distraction/idle minutes, study method, tomorrow's recall question).
+- **Settings → Study timing → SPARK timer** (per device) brings back SPARK's own focus timer with music and the desktop shield instead.
 
 ## Roadmap
 

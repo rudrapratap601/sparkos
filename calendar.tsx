@@ -61,6 +61,7 @@ import {
   styles,
   type Colors,
 } from './ui';
+import { useTiming } from './prefs';
 
 type ViewName = 'Day' | '3 days' | '5 days' | 'Week' | 'Month' | 'Agenda';
 type Position = { x: number; y: number };
@@ -939,6 +940,7 @@ function Overlay({
 
 export default function CalendarBoard({ children }: { children: React.ReactNode }) {
   const { c, mobile, db, day, today, open, change, setDay, now, notify } = useApp();
+  const studyos = useTiming().timing === 'studyos';
   const { width: windowWidth } = useWindowDimensions();
   const phone = windowWidth < 630;
   const [selection, setView] = useState<ViewName>(phone ? '3 days' : 'Week');
@@ -1311,16 +1313,19 @@ export default function CalendarBoard({ children }: { children: React.ReactNode 
             />
           ) : (
             <>
-              {selected.day <= today && !selected.done && selected.goal !== '' && !db.active && (
-                <Btn
-                  title="Start focus"
-                  icon={Play}
-                  onPress={() => {
-                    pick(null);
-                    open({ kind: 'start', id: selected.id });
-                  }}
-                />
-              )}
+              {selected.day <= today &&
+                !selected.done &&
+                (selected.goal !== '' || (studyos && !!selected.item)) &&
+                !db.active && (
+                  <Btn
+                    title={studyos ? 'Done · log time' : 'Start focus'}
+                    icon={studyos ? Check : Play}
+                    onPress={() => {
+                      pick(null);
+                      open({ kind: studyos ? 'done' : 'start', id: selected.id });
+                    }}
+                  />
+                )}
               <Btn
                 title="Edit activity"
                 icon={Pencil}
@@ -1345,8 +1350,11 @@ export default function CalendarBoard({ children }: { children: React.ReactNode 
                   tone="line"
                   icon={Check}
                   onPress={() => {
-                    record(upsert(db.tasks, { ...selected, done: !selected.done }), drafts);
                     pick(null);
+                    // With StudyOS timing, finishing goal work asks for the time spent.
+                    if (studyos && !selected.done && (selected.goal || selected.item))
+                      open({ kind: 'done', id: selected.id });
+                    else record(upsert(db.tasks, { ...selected, done: !selected.done }), drafts);
                   }}
                 />
               )}

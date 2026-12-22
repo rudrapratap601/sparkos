@@ -499,6 +499,10 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
         };
       });
       await page.goto('http://127.0.0.1:4381/');
+      // SPARK's own timer; timing in StudyOS is the default.
+      await click('Settings');
+      await click('SPARK timer');
+      await click('Close');
       await click('Home mode');
       await click('Focus');
       await click('Start focus');
@@ -557,6 +561,10 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
       await page.goto('http://127.0.0.1:4381/');
       await scheme('light');
       await page.getByRole('button', { name: 'Search SPARK OS' }).first().waitFor();
+      // The full session log on the home card belongs to SPARK-timer mode.
+      await click('Settings');
+      await click('SPARK timer');
+      await click('Close');
       await page.waitForTimeout(150);
       await page.keyboard.press('Control+k');
       await page.getByLabel('Find in workspace', { exact: true }).fill('portfolio card');

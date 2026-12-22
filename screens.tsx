@@ -6,6 +6,7 @@ import CalendarBoard from './calendar';
 import Roadmap from './roadmap-view';
 import { RoadmapRecapCard, RoadmapToday } from './roadmap-zoom';
 import { JourneyCard } from './journey-view';
+import { useTiming } from './prefs';
 import { useState } from 'react';
 import { Image, View, StyleSheet, useWindowDimensions } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -18,6 +19,7 @@ import {
   ChevronRight,
   CircleCheck,
   CirclePlay,
+  Clock3,
   Flame,
   Footprints,
   Gauge,
@@ -71,6 +73,7 @@ import {
   Heading,
   IconBtn,
   Line,
+  openStudyOS,
   Pill,
   Press,
   Row,
@@ -111,6 +114,17 @@ function Hero() {
   let primary = canStart ? 'Start focus' : task ? 'View plan' : 'Add an activity';
   let action = () => (task ? focus() : open({ kind: 'task' }));
   let icon = canStart ? Play : task ? CalendarDays : Plus;
+  // Timing in StudyOS: start there, then log the time here when the work is done.
+  const { timing } = useTiming();
+  const studyos = timing === 'studyos' && !db.active;
+  const logsTime = studyos && !!task && task.day <= today && (!!task.goal || !!task.item);
+  if (studyos && canStart) {
+    primary = 'Open StudyOS';
+    action = () => {
+      openStudyOS().catch(() => {});
+    };
+    icon = ArrowUpRight;
+  }
   if (plan) {
     label = 'Morning plan';
     title = day > today ? 'Plan ahead' : 'Make today count';
@@ -265,6 +279,16 @@ function Hero() {
               }
               style={{ paddingHorizontal: tight ? 11 : 16, minHeight: 39 }}
             />
+          ) : logsTime && task ? (
+            <Btn
+              title="Log time"
+              label={`Log time for ${task.title}`}
+              icon={tiny ? undefined : Clock3}
+              tone="glass"
+              small
+              onPress={() => open({ kind: 'done', id: task.id })}
+              style={{ paddingHorizontal: tight ? 11 : 16, minHeight: 39 }}
+            />
           ) : (
             <Btn
               title="Log session"
@@ -340,6 +364,9 @@ function Stats() {
 
 function TaskRow({ task, last }: { task: Task; last: boolean }) {
   const { db, open, c, change, today, notify, tab } = useApp();
+  const { timing } = useTiming();
+  // Timing in StudyOS: finishing goal work asks how long it took instead of running a timer.
+  const asksTime = timing === 'studyos' && (!!task.goal || !!task.item);
   const { width } = useWindowDimensions();
   const small = width < 570 || (width >= 1260 && width < 1430 && tab === 'Today');
   const goal = db.goals.find((g) => g.id === task.goal);
@@ -352,6 +379,10 @@ function TaskRow({ task, last }: { task: Task; last: boolean }) {
     }
     if (task.day > today) {
       notify('Switch to today to record completed work.');
+      return;
+    }
+    if (asksTime && !task.done) {
+      open({ kind: 'done', id: task.id });
       return;
     }
     change((s) => ({
@@ -429,7 +460,17 @@ function TaskRow({ task, last }: { task: Task; last: boolean }) {
           </Row>
         </Col>
       </Press>
-      {task.goal && !task.done && task.day <= today ? (
+      {asksTime && !task.done && task.day <= today ? (
+        <IconBtn
+          label={`Log time for ${task.title}`}
+          icon={Clock3}
+          color={c.accent}
+          bg={c.mint}
+          box={36}
+          size={16}
+          onPress={() => open({ kind: 'done', id: task.id })}
+        />
+      ) : task.goal && !task.done && task.day <= today ? (
         <IconBtn
           label={`Focus on ${task.title}`}
           icon={Play}
@@ -591,6 +632,7 @@ function Reflection() {
 }
 function WeekCard() {
   const { c, day, db, navigate, mobile } = useApp();
+  const { timing } = useTiming();
   const days = week(day);
   const sessions = db.sessions.filter((row) => days.includes(row.date) && row.ms > 0);
   const total = days.map((d) =>
@@ -653,7 +695,9 @@ function WeekCard() {
       <Txt color={c.sub} size={13}>
         {sessions.length
           ? `Focused on ${activeDays} of 7 days. ${checks ? `${checks} follow-up${checks === 1 ? '' : 's'} solved without help.` : 'Try a fresh problem tomorrow to check recall.'}`
-          : 'Start a focus session to see how your week is taking shape.'}
+          : timing === 'studyos'
+            ? 'Tick an activity when you finish it and log its time to see your week take shape.'
+            : 'Start a focus session to see how your week is taking shape.'}
       </Txt>
     </Card>
   );

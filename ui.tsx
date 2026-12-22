@@ -134,7 +134,8 @@ export type Dialog = {
     | 'recap'
     | 'import'
     | 'chapter'
-    | 'journey';
+    | 'journey'
+    | 'done';
   id?: string;
   level?: RoadmapLevel;
   period?: string;

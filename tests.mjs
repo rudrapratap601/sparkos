@@ -204,6 +204,10 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
           };
           await page.goto(base);
           await page.waitForFunction(() => !!navigator.serviceWorker?.controller);
+          // This flow covers SPARK's own timer; timing in StudyOS is the default.
+          await click('Settings');
+          await click('SPARK timer');
+          await click('Close');
           await click('Home mode');
           await click('Focus');
           await see('Start focus');
@@ -583,6 +587,7 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
       // The block is an ordinary activity on Today; finishing it ticks the roadmap item.
       await click('Today');
       await click('Complete API tests');
+      await click('Done · log 30 min');
       await click('Roadmap');
       await page.getByRole('button', { name: 'Undo API tests', exact: true }).first().waitFor();
       await click('Weekly review');
@@ -868,6 +873,46 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
       await page.getByText('Moved “Strong at backend” to May 2027 with 2 sub-plans', { exact: true }).first().waitFor();
       await press(page, 'Undo move');
       await page.getByRole('button', { name: /^W10 · Mar 8–14 · REST APIs with Express/ }).first().waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
+if (process.env.SPARK_BROWSER_TEST === '1') {
+  const { chromium } = await import('playwright-core');
+  test('StudyOS timing: ticking goal work asks how long it took and logs it', { timeout: 60000 }, async () => {
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    try {
+      const page = await (await browser.newContext({ viewport: { width: 1440, height: 950 } })).newPage();
+      page.setDefaultTimeout(6000);
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      await page.clock.setFixedTime(new Date('2027-03-10T11:00:00'));
+      await page.goto('http://127.0.0.1:4381/');
+      const click = (name) => press(page, name);
+      const button = (name) => page.getByRole('button', { name, exact: true }).first();
+      const words = (text) => page.getByText(text, { exact: true }).first().waitFor();
+      // No timer here: the hero opens StudyOS, and finishing work asks for the time.
+      await button('Open StudyOS').waitFor();
+      assert.equal(await button('Focus on Python lab practice').count(), 0);
+      await click('Complete Python lab practice');
+      await words('How long did you work on it?');
+      await click('25 min · planned');
+      await click('45 min');
+      await click('Done · log 45 min');
+      await words('Done · 45 min logged');
+      await button('Reopen Python lab practice').waitFor();
+      // Log time but keep the activity open.
+      await click('Log time for Build a portfolio card');
+      await page.getByLabel('Minutes worked', { exact: true }).first().fill('70');
+      await click('Log time, keep it open');
+      await words('1h 10m logged · still open');
+      await button('Complete Build a portfolio card').waitFor();
+      // Responsibilities still tick straight away.
+      await click('Complete Pick up groceries');
+      await button('Reopen Pick up groceries').waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();

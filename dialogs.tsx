@@ -100,6 +100,8 @@ import {
 import { FlowTimer, FlowSummary } from './flow';
 import { ImportForm } from './history-view';
 import { ChapterForm, JourneyView } from './journey-view';
+import { LogTime } from './log-time';
+import { useTiming } from './prefs';
 
 type Body = { children: React.ReactNode };
 const whole = (value: string, min = 1, max = 999999) =>
@@ -130,6 +132,7 @@ const modalTitles: Record<Dialog['kind'], string> = {
   import: 'Import habit history',
   chapter: 'Chapter',
   journey: 'Journey',
+  done: 'Log your time',
 };
 function Sheet({ children }: Body) {
   const { popup, c, close } = useApp();
@@ -698,6 +701,7 @@ function Modes() {
 function Settings() {
   const link = useLink();
   const { db, open, change, notify, close } = useApp();
+  const { timing, setTiming } = useTiming();
   const [start, setStart] = useState(hourMinute(db.wake));
   const [end, setEnd] = useState(hourMinute(db.bed));
   const { nickname, rename } = useApp();
@@ -724,6 +728,17 @@ function Settings() {
         maxLength={24}
         onChangeText={setName}
       />
+      <Caption>Study timing · this device</Caption>
+      <Choices
+        options={['StudyOS', 'SPARK timer'] as const}
+        value={timing === 'spark' ? 'SPARK timer' : 'StudyOS'}
+        onPick={(option) => setTiming(option === 'SPARK timer' ? 'spark' : 'studyos')}
+      />
+      <SmallText>
+        {timing === 'spark'
+          ? 'Start focus sessions inside SPARK with its timer, music and site blocker.'
+          : 'Time your sessions in StudyOS. When you tick a goal activity here, SPARK asks how long you worked and logs it.'}
+      </SmallText>
       <Heading title="Daily routine" />
       <Pair>
         <Field label="Wake · 24h" value={start} onChangeText={setStart} maxLength={5} />
@@ -1643,6 +1658,8 @@ function BodyFor(props: Dialog) {
       return <ChapterForm {...props} />;
     case 'journey':
       return <JourneyView />;
+    case 'done':
+      return <LogTime {...props} />;
   }
 }
 export default function Dialogs() {
