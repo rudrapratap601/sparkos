@@ -32,7 +32,7 @@ async function eventually(check) {
   assert.fail('Timed out: ' + check.toString());
 }
 
-test('Neon + Vercel API: owner login, two devices, offline edits, conflict, private notes, restore, AI wording, sign-out', async () => {
+test('Neon + Vercel API: owner login, two devices, offline edits, conflict, private notes, restore, AI wording, roadmap AI suggestions, sign-out', async () => {
   const pg = new PGlite();
   const query = async (text, params) => (await pg.query(text, params)).rows;
   const groq = [];
@@ -47,11 +47,11 @@ test('Neon + Vercel API: owner login, two devices, offline edits, conflict, priv
     env,
     fetch: async (url, init) => {
       groq.push(init.body);
-      return new Response(
-        JSON.stringify({
-          choices: [{ message: { content: 'Start with one SPARK block, then rest.' } }],
-        }),
-      );
+      // Roadmap suggestions ask for one item per period; the coach replies in plain words.
+      const content = init.body.includes('Periods in order')
+        ? JSON.stringify({ items: ['Learn the basics', 'Build an API', 'Ship it', 'Polish'] })
+        : 'Start with one SPARK block, then rest.';
+      return new Response(JSON.stringify({ choices: [{ message: { content } }] }));
     },
   });
   const server = serve({ folder: 'dist', port: 4491, api });
@@ -194,6 +194,27 @@ test('Neon + Vercel API: owner login, two devices, offline edits, conflict, priv
     assert.equal(groq.length, 1);
     for (const secret of ['local fixture never sent', 'shared fixture', 'owner@example.invalid'])
       assert.equal(groq[0].includes(secret), false);
+    // Roadmap AI suggestions only fill the break-down form; the plans save when you add them.
+    await click(a, 'Roadmap');
+    await click(a, 'Outline view');
+    await click(a, 'Break down Roadmap sync check');
+    await click(a, 'Suggest with AI');
+    const q1 = a.getByLabel('Q1 · Jan–Mar', { exact: true }).first();
+    await eventually(async () => (await q1.inputValue()) === 'Learn the basics');
+    assert.equal(await a.getByLabel('Q4 · Oct–Dec', { exact: true }).first().inputValue(), 'Polish');
+    assert.equal(groq.length, 2);
+    assert.match(groq[1], /Roadmap sync check/);
+    const notSent = ['local fixture never sent', 'shared fixture', 'owner@example.invalid', 'Recall'];
+    for (const secret of notSent) assert.equal(groq[1].includes(secret), false);
+    const quarters = async () => (await payload()).plans.filter((p) => p.level === 'quarter');
+    assert.equal((await quarters()).length, 0);
+    await click(a, 'Add quarter plans');
+    await eventually(async () => (await quarters()).length === 4);
+    const yearPlan = (await payload()).plans.find((p) => p.title === 'Roadmap sync check');
+    assert.deepEqual(
+      (await quarters()).map((p) => [p.title, p.parent === yearPlan.id]).sort(),
+      [['Build an API', true], ['Learn the basics', true], ['Polish', true], ['Ship it', true]],
+    );
     await click(a, 'Settings');
     await click(a, 'Sign out');
     await click(a, 'Confirm sign out');

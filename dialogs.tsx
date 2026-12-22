@@ -5,6 +5,7 @@ import {
   CategoriesForm,
   ItemForm,
   PlanForm,
+  RecapForm,
   WeekReviewForm,
 } from './roadmap-forms';
 import { periodLabel } from './roadmap';
@@ -120,6 +121,7 @@ const modalTitles: Record<Dialog['kind'], string> = {
   categories: 'Categories',
   item: 'Checklist item',
   review: 'Weekly review',
+  recap: 'Year review',
 };
 function Sheet({ children }: Body) {
   const { popup, c, close } = useApp();
@@ -1559,6 +1561,8 @@ function BodyFor(props: Dialog) {
       return <ItemForm {...props} />;
     case 'review':
       return <WeekReviewForm {...props} />;
+    case 'recap':
+      return <RecapForm {...props} />;
   }
 }
 export default function Dialogs() {

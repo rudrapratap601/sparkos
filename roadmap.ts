@@ -8,6 +8,7 @@ import {
   shift,
   slotError,
   weeksInYear,
+  type Category,
   type PlanStep,
   type RoadmapLevel,
   type RoadmapPlan,
@@ -635,4 +636,251 @@ export function closeWeek(
     t.item && dropped.has(t.item) ? { ...t, item: undefined } : t,
   );
   return { ...db, plans, steps, tasks };
+}
+
+// ─── Templates: reuse a week or a month as the starting point for later ones ─────────────────
+
+// Copies a week plan (title, outcome, notes, progress basis and checklist) into other weeks.
+// Items start open and keep their weekday; weeks already holding the same title are skipped.
+export function copyWeek(
+  db: Workspace,
+  id: string,
+  targets: string[],
+  makeId: () => string,
+  parent?: string,
+): { db: Workspace; created: RoadmapPlan[] } {
+  const source = db.plans.find((p) => p.id === id && p.level === 'week');
+  if (!source) return { db, created: [] };
+  const items = stepsOf(db, id);
+  const from = periodRange(source.period).start;
+  let next = db;
+  const created: RoadmapPlan[] = [];
+  for (const target of [...new Set(targets)]) {
+    if (parsePeriod(target)?.level !== 'week' || target === source.period) continue;
+    const taken = next.plans.some(
+      (p) =>
+        p.period === target &&
+        p.category === source.category &&
+        p.status !== 'dropped' &&
+        p.title === source.title,
+    );
+    if (taken) continue;
+    const start = periodRange(target).start;
+    const plan: RoadmapPlan = {
+      ...blankPlan({
+        id: makeId(),
+        level: 'week',
+        period: target,
+        parent: parent ?? parentOptions(next, 'week', target, source.category)[0]?.id ?? '',
+        category: source.category,
+        title: source.title,
+        outcome: source.outcome,
+        notes: source.notes,
+        basis: source.basis,
+        goal: source.goal,
+        order: nextOrder(next, target, source.category),
+      }),
+      ...(source.measure ? { measure: { ...source.measure, value: 0 } } : {}),
+    };
+    const steps: PlanStep[] = items.map((item, order) => ({
+      id: makeId(),
+      plan: plan.id,
+      text: item.text,
+      done: false,
+      order,
+      ...(item.minutes ? { minutes: item.minutes } : {}),
+      ...(item.day ? { day: shift(start, daysBetween(from, item.day)) } : {}),
+    }));
+    next = { ...next, plans: [...next.plans, plan], steps: [...next.steps, ...steps] };
+    created.push(plan);
+  }
+  return { db: next, created };
+}
+
+// Copies a month plan and its week plans into another month. The n-th week of the source month
+// becomes the n-th week of the target month; a fifth week has nowhere to go in a four-week month.
+export function copyMonth(
+  db: Workspace,
+  id: string,
+  target: string,
+  makeId: () => string,
+): { db: Workspace; created: RoadmapPlan[] } {
+  const source = db.plans.find((p) => p.id === id && p.level === 'month');
+  if (!source || parsePeriod(target)?.level !== 'month' || target === source.period)
+    return { db, created: [] };
+  const taken = db.plans.some(
+    (p) =>
+      p.period === target &&
+      p.category === source.category &&
+      p.status !== 'dropped' &&
+      p.title === source.title,
+  );
+  if (taken) return { db, created: [] };
+  const plan: RoadmapPlan = {
+    ...blankPlan({
+      id: makeId(),
+      level: 'month',
+      period: target,
+      parent: parentOptions(db, 'month', target, source.category)[0]?.id ?? '',
+      category: source.category,
+      title: source.title,
+      outcome: source.outcome,
+      notes: source.notes,
+      basis: source.basis,
+      goal: source.goal,
+      order: nextOrder(db, target, source.category),
+    }),
+    ...(source.measure ? { measure: { ...source.measure, value: 0 } } : {}),
+  };
+  let next: Workspace = { ...db, plans: [...db.plans, plan] };
+  const created = [plan];
+  const from = childPeriods(source.period);
+  const to = childPeriods(target);
+  for (const week of childPlans(db, id).filter((k) => k.status !== 'dropped')) {
+    const destination = to[from.indexOf(week.period)];
+    if (!destination) continue;
+    const copied = copyWeek(next, week.id, [destination], makeId, plan.id);
+    next = copied.db;
+    created.push(...copied.created);
+  }
+  return { db: next, created };
+}
+
+// ─── Year review: how each category is going, week by week ───────────────────────────────────
+
+export type CategoryRecap = {
+  category: Category;
+  progress: number | null;
+  pace: PaceState | null;
+  quarters: Array<number | null>;
+  weeks: number[]; // items finished in each week of the year so far
+  itemsDone: number;
+  itemsPlanned: number;
+  activeWeeks: number;
+  streak: number;
+  best: number;
+  lastActive: string | null;
+  plans: { done: number; active: number; dropped: number };
+};
+
+export function yearRecap(db: Workspace, year: number, today: string) {
+  const value = progressOf(db, today);
+  const weeks = yearWeeks(year);
+  const now = isoWeek(today);
+  // Weeks that have started: all of a past year, none of a future one.
+  const elapsed =
+    now.year > year ? weeks.length : now.year < year ? 0 : Math.min(weeks.length, now.week);
+  const categories = db.categories
+    .filter((c) => !c.archived)
+    .sort((a, b) => a.order - b.order)
+    .map((category): CategoryRecap => {
+      const mine = db.plans.filter(
+        (p) => p.category === category.id && parsePeriod(p.period)?.year === year,
+      );
+      const done = weeks
+        .slice(0, elapsed)
+        .map(
+          (w) =>
+            weekItems(db, w.key).filter((x) => x.plan.category === category.id && x.step.done)
+              .length,
+        );
+      const planned = weeks
+        .slice(0, elapsed)
+        .reduce(
+          (n, w) => n + weekItems(db, w.key).filter((x) => x.plan.category === category.id).length,
+          0,
+        );
+      // A streak runs back from this week, or from last week while this one has not started yet.
+      let i = elapsed - 1;
+      if (i >= 0 && done[i] === 0 && now.year === year) i--;
+      let streak = 0;
+      while (i >= 0 && done[i] > 0) {
+        streak++;
+        i--;
+      }
+      let best = 0;
+      let run = 0;
+      for (const count of done) {
+        run = count > 0 ? run + 1 : 0;
+        best = Math.max(best, run);
+      }
+      const last = done
+        .map((count, index) => (count > 0 ? index : -1))
+        .filter((x) => x >= 0)
+        .pop();
+      const progress = categoryProgress(db, category.id, year, value);
+      const yearly = mine.filter((p) => p.level === 'year' && p.status !== 'dropped');
+      const pace =
+        progress === null
+          ? null
+          : yearly.length === 1
+            ? paceOf(yearly[0], progress, today).state
+            : paceOf(
+                blankPlan({
+                  id: 'year',
+                  level: 'year',
+                  period: `${year}`,
+                  parent: '',
+                  category: category.id,
+                }),
+                progress,
+                today,
+              ).state;
+      const quarters = [1, 2, 3, 4].map((q) => {
+        const list = mine.filter(
+          (p) =>
+            p.level === 'quarter' &&
+            p.period === periodKey('quarter', year, q) &&
+            p.status !== 'dropped',
+        );
+        return list.length ? list.reduce((n, p) => n + value(p), 0) / list.length : null;
+      });
+      return {
+        category,
+        progress,
+        pace,
+        quarters,
+        weeks: done,
+        itemsDone: done.reduce((n, x) => n + x, 0),
+        itemsPlanned: planned,
+        activeWeeks: done.filter((x) => x > 0).length,
+        streak,
+        best,
+        lastActive: last === undefined ? null : weeks[last].key,
+        plans: {
+          done: mine.filter((p) => p.status === 'done').length,
+          active: mine.filter((p) => p.status === 'active').length,
+          dropped: mine.filter((p) => p.status === 'dropped').length,
+        },
+      };
+    });
+  const used = categories.filter((c) => c.progress !== null || c.itemsPlanned > 0);
+  const scored = used.filter((c) => c.progress !== null);
+  const overall = scored.length
+    ? scored.reduce((n, c) => n + (c.progress ?? 0), 0) / scored.length
+    : null;
+  const strongest = [...scored].sort((a, b) => (b.progress ?? 0) - (a.progress ?? 0))[0];
+  // Needs attention: behind pace first, then the longest stretch without a finished item.
+  const quietFor = (c: CategoryRecap) =>
+    c.lastActive ? elapsed - 1 - weeks.findIndex((w) => w.key === c.lastActive) : elapsed;
+  const attention =
+    scored.find((c) => c.pace === 'behind' && c !== strongest) ??
+    [...used]
+      .filter((c) => c !== strongest && quietFor(c) >= 2)
+      .sort((a, b) => quietFor(b) - quietFor(a))[0];
+  const activeWeeks = weeks
+    .slice(0, elapsed)
+    .filter((_, index) => categories.some((c) => c.weeks[index] > 0)).length;
+  return {
+    year,
+    elapsed,
+    total: weeks.length,
+    overall,
+    itemsDone: categories.reduce((n, c) => n + c.itemsDone, 0),
+    activeWeeks,
+    categories,
+    strongest: strongest ? strongest.category : null,
+    attention: attention ? attention.category : null,
+    quietFor: attention ? quietFor(attention) : 0,
+  };
 }

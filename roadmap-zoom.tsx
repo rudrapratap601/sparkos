@@ -23,6 +23,7 @@ import {
   tintOf,
   weekDays,
   weekItems,
+  yearRecap,
   type WeekItem,
 } from './roadmap';
 import { zoomTo } from './roadmap-store';
@@ -685,3 +686,49 @@ export const currentWeek = (today: string) => {
   const now = isoWeek(today);
   return periodKey('week', now.year, now.week);
 };
+
+// Review tab: the roadmap year in one card, opening the full year review.
+export function RoadmapRecapCard() {
+  const { db, c, today, open } = useApp();
+  if (!db.plans.length) return null;
+  const year = Number(today.slice(0, 4));
+  const recap = yearRecap(db, year, today);
+  const shown = recap.categories.filter((row) => row.progress !== null || row.itemsPlanned > 0);
+  return (
+    <Card gap={12}>
+      <Row gap={8}>
+        <Col flex={1} gap={2}>
+          <Caption>Roadmap · {year}</Caption>
+          <Txt size={26} w={4}>
+            {recap.overall === null ? '—' : percent(recap.overall)}
+          </Txt>
+        </Col>
+      </Row>
+      <Txt size={13} color={c.sub}>
+        {recap.itemsDone} items finished · progress in {recap.activeWeeks} of {recap.elapsed} weeks
+      </Txt>
+      {shown.map((row) => (
+        <Row key={row.category.id} gap={8}>
+          <Dot category={row.category} />
+          <Txt size={13} w={2} style={styles.flex}>
+            {row.category.name}
+          </Txt>
+          <MiniBar
+            value={row.progress ?? 0}
+            color={tintOf(row.category.tint, c.night).edge}
+            width={70}
+          />
+          <Txt size={12} color={c.sub} style={{ width: 34, textAlign: 'right' }}>
+            {row.progress === null ? '—' : percent(row.progress)}
+          </Txt>
+        </Row>
+      ))}
+      <Btn
+        small
+        tone="line"
+        title="Open year review"
+        onPress={() => open({ kind: 'recap', period: `${year}` })}
+      />
+    </Card>
+  );
+}

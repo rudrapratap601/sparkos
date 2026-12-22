@@ -3,15 +3,18 @@ import { View } from 'react-native';
 import {
   ArrowUpRight,
   CalendarPlus,
+  CalendarRange,
   Check,
   Clock3,
   Flame,
   FlaskConical,
   Gauge,
   GraduationCap,
+  Hourglass,
   Leaf,
   ListRestart,
   MessageCircle,
+  Milestone,
   Route,
   Plus,
   Quote,
@@ -73,6 +76,9 @@ const icons: Record<Kind, LucideIcon> = {
   method: FlaskConical,
   boost: Sparkles,
   week: Route,
+  next: CalendarRange,
+  stage: Milestone,
+  quiet: Hourglass,
 };
 const evidenceLabel = {
   Observation: 'From your records',
@@ -150,8 +156,17 @@ export function useRun() {
         return navigate(action.tab);
       case 'item':
         return open({ kind: 'item', id: action.id });
+      case 'review':
+        return open({ kind: 'review', period: action.period });
       case 'roadmap':
         if (action.id) return open({ kind: 'plan', id: action.id });
+        if (action.level && action.period && action.category)
+          return open({
+            kind: 'plan',
+            level: action.level,
+            period: action.period,
+            category: action.category,
+          });
         if (action.view) zoomTo(action.view, action.period ?? null);
         return navigate('Roadmap');
     }

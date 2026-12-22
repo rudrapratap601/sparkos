@@ -2,11 +2,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, type LayoutChangeEvent } from 'react-native';
 import {
+  ChartColumn,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ListTree,
+  LocateFixed,
   Plus,
   Tags,
   Undo2,
@@ -86,12 +88,14 @@ export default function Roadmap() {
   const step = (delta: number) =>
     level === 'year' ? shownYear.set(year + delta) : zoomTo(view, shiftPeriod(period, delta));
   const onToday = period === (level === 'year' ? today.slice(0, 4) : around);
+  // Phones leave out the current year on week and quarter labels so the label stays whole.
+  const periodYear = parsePeriod(period)!.year;
   const title =
     level === 'year'
       ? `${year}`
-      : level === 'month'
+      : level === 'month' || (mobile && periodYear === Number(today.slice(0, 4)))
         ? periodLabel(period, 'long')
-        : `${periodLabel(period, 'long')}, ${parsePeriod(period)!.year}`;
+        : `${periodLabel(period, 'long')}, ${periodYear}`;
   const progressFor = (category: Category) => {
     if (level === 'year') return categoryProgress(db, category.id, year, value);
     const here = db.plans.filter(
@@ -99,59 +103,94 @@ export default function Roadmap() {
     );
     return here.length ? here.reduce((n, p) => n + value(p), 0) / here.length : null;
   };
+  const goToToday = () =>
+    level === 'year' ? shownYear.set(Number(today.slice(0, 4))) : zoomTo(view, around);
+  const switcher = (
+    <Segmented value={view} onPick={(next) => zoom.set({ view: next, period: null })} />
+  );
+  const stepper = (
+    <Row gap={2} style={{ flexShrink: 1 }}>
+      <IconBtn
+        icon={ChevronLeft}
+        label={`Previous ${level}`}
+        size={18}
+        box={34}
+        onPress={() => step(-1)}
+      />
+      {level === 'year' ? (
+        <Display size={mobile ? 28 : 32} style={{ minWidth: 66, textAlign: 'center' }}>
+          {title}
+        </Display>
+      ) : (
+        <Txt
+          size={mobile ? 17 : 20}
+          w={3}
+          lines={1}
+          style={{ textAlign: 'center', paddingHorizontal: 4, flexShrink: 1 }}
+        >
+          {title}
+        </Txt>
+      )}
+      <IconBtn
+        icon={ChevronRight}
+        label={`Next ${level}`}
+        size={18}
+        box={34}
+        onPress={() => step(1)}
+      />
+    </Row>
+  );
   return (
     <Col gap={mobile ? 14 : 16}>
-      <Row gap={10} style={{ flexWrap: 'wrap' }}>
-        <Row gap={2}>
-          <IconBtn
-            icon={ChevronLeft}
-            label={`Previous ${level}`}
-            size={18}
-            box={34}
-            onPress={() => step(-1)}
-          />
-          {level === 'year' ? (
-            <Display size={mobile ? 28 : 32} style={{ minWidth: 66, textAlign: 'center' }}>
-              {title}
-            </Display>
-          ) : (
-            <Txt
-              size={mobile ? 17 : 20}
-              w={3}
-              style={{ textAlign: 'center', paddingHorizontal: 4 }}
-            >
-              {title}
-            </Txt>
+      {mobile ? (
+        // Phones: the period and icon buttons share one line; the zoom switch takes the next.
+        <Col gap={10}>
+          <Row gap={4}>
+            {stepper}
+            <View style={{ flex: 1 }} />
+            {!onToday && (
+              <IconBtn
+                icon={LocateFixed}
+                label={`This ${level}`}
+                size={17}
+                box={36}
+                onPress={goToToday}
+              />
+            )}
+            {level === 'year' && (
+              <IconBtn
+                icon={ChartColumn}
+                label="Year review"
+                size={17}
+                box={36}
+                onPress={() => open({ kind: 'recap', period: `${year}` })}
+              />
+            )}
+            <IconBtn
+              icon={Tags}
+              label="Categories"
+              size={17}
+              box={36}
+              onPress={() => open({ kind: 'categories' })}
+            />
+          </Row>
+          {switcher}
+        </Col>
+      ) : (
+        <Row gap={10} style={{ flexWrap: 'wrap' }}>
+          {stepper}
+          {!onToday && <Btn small tone="line" title={`This ${level}`} onPress={goToToday} />}
+          <View style={{ flex: 1 }} />
+          {switcher}
+          {level === 'year' && (
+            <Btn
+              small
+              tone="line"
+              icon={ChartColumn}
+              title="Year review"
+              onPress={() => open({ kind: 'recap', period: `${year}` })}
+            />
           )}
-          <IconBtn
-            icon={ChevronRight}
-            label={`Next ${level}`}
-            size={18}
-            box={34}
-            onPress={() => step(1)}
-          />
-        </Row>
-        {!onToday && (
-          <Btn
-            small
-            tone="line"
-            title={`This ${level}`}
-            onPress={() =>
-              level === 'year' ? shownYear.set(Number(today.slice(0, 4))) : zoomTo(view, around)
-            }
-          />
-        )}
-        <View style={{ flex: 1 }} />
-        <Segmented value={view} onPick={(next) => zoom.set({ view: next, period: null })} />
-        {mobile ? (
-          <IconBtn
-            icon={Tags}
-            label="Categories"
-            size={17}
-            box={36}
-            onPress={() => open({ kind: 'categories' })}
-          />
-        ) : (
           <Btn
             small
             tone="line"
@@ -159,8 +198,8 @@ export default function Roadmap() {
             title="Categories"
             onPress={() => open({ kind: 'categories' })}
           />
-        )}
-      </Row>
+        </Row>
+      )}
       <PeriodProgress period={period} />
       <CategoryChips
         categories={categories}
@@ -210,6 +249,7 @@ function Segmented({ value, onPick }: { value: Zoom; onPick: (next: Zoom) => voi
         backgroundColor: c.chip,
         borderWidth: 1,
         borderColor: c.edge,
+        alignSelf: mobile ? 'flex-start' : undefined,
       }}
     >
       {ZOOMS.map((option) => {

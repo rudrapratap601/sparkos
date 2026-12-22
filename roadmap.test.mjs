@@ -456,3 +456,254 @@ test('week-behind recommendations: honest catch-up maths, the right next item, q
   assert.equal(recommend(s, saturday, saturday, 600).filter((r) => r.kind === 'week').length, 2);
   assert.ok(more.filter((r) => r.kind === 'week').length <= 2, 'at most two week nudges at once');
 });
+
+test('roadmap recommendations beyond this week: next week, month behind, quiet category', async () => {
+  const { recommend } = await import('./engine.ts');
+  const friday = '2027-01-08';
+  const s = sample(friday);
+  const next = recommend(s, friday, friday, 600).find((r) => r.kind === 'next');
+  assert.equal(next.title, 'Plan next week · W2');
+  assert.equal(
+    next.reason,
+    'Engineering, Academics (BCA) and Health have no plan for W2 · Jan 11–17 yet. The weekly review carries unfinished items over and sets each focus in one pass.',
+  );
+  assert.deepEqual(next.action, { kind: 'review', period: '2027-W01' });
+  assert.equal(next.score, 54);
+  assert.equal(
+    recommend(sample('2027-01-07'), '2027-01-07', '2027-01-07', 600).some((r) => r.kind === 'next'),
+    false,
+    'not before Friday',
+  );
+  const planned = structuredClone(s);
+  for (const category of ['engineering', 'academics', 'health'])
+    planned.plans.push({
+      id: `next-${category}`,
+      level: 'week',
+      period: '2027-W02',
+      parent: '',
+      category,
+      title: 'Next',
+      outcome: '',
+      notes: '',
+      basis: 'children',
+      goal: '',
+      status: 'active',
+      order: 9,
+    });
+  planned.plans = planned.plans.map((p) =>
+    p.id === 'next-engineering' ? { ...p, parent: 'road-month' } : p,
+  );
+  assert.equal(
+    recommend(planned, friday, friday, 600).some((r) => r.kind === 'next'),
+    false,
+  );
+
+  const thursday = '2027-01-21';
+  const month = sample(thursday);
+  month.plans = month.plans.map((p) =>
+    p.id === 'road-week-before' ? { ...p, status: 'dropped' } : p,
+  );
+  const recs = recommend(month, thursday, thursday, 600);
+  const stage = recs.find((r) => r.kind === 'stage');
+  assert.equal(stage.title, 'Strong at backend is behind');
+  assert.equal(
+    stage.reason,
+    'Engineering · 40% done with 65% of January 2027 gone. 1 of 4 weeks planned; W4 still open. Plan the smallest next step that moves it.',
+  );
+  assert.deepEqual(stage.action, { kind: 'roadmap', view: 'Month', period: '2027-01' });
+  assert.equal(stage.score, 66);
+  assert.equal(
+    recs.filter((r) => r.kind === 'stage').length,
+    1,
+    'the quarter is too young to judge',
+  );
+  const quiet = recs.find((r) => r.kind === 'quiet');
+  assert.equal(quiet.title, 'Academics (BCA) has been quiet for two weeks');
+  assert.equal(
+    quiet.reason,
+    'No Academics (BCA) items were finished in W1 or W2, while “9+ SGPA this year” is active. One small step this week restarts it.',
+  );
+  assert.deepEqual(quiet.action, {
+    kind: 'roadmap',
+    level: 'week',
+    period: '2027-W03',
+    category: 'academics',
+  });
+  const early = '2027-01-06';
+  assert.equal(
+    recommend(sample(early), early, early, 600).some((r) => r.kind === 'quiet'),
+    false,
+    'a plan younger than two weeks is not quiet yet',
+  );
+});
+
+test('templates: repeat a week with weekdays kept, copy a month week by week, skip duplicates', async () => {
+  const { copyMonth, copyWeek } = await import('./roadmap.ts');
+  const db = cascade();
+  db.plans.push(
+    plan({ id: 'feb', level: 'month', period: '2027-02', parent: 'q1', title: 'APIs + DB' }),
+  );
+  db.steps = db.steps.map((s) => (s.id === 'b' ? { ...s, day: '2027-01-06', minutes: 45 } : s));
+  let n = 0;
+  const id = () => `copy-${++n}`;
+  const repeated = copyWeek(db, 'w1', ['2027-W02', '2027-W03', '2027-W01'], id);
+  assert.deepEqual(
+    repeated.created.map((p) => [p.period, p.parent, p.title]),
+    [
+      ['2027-W02', 'jan', 'Node basics'],
+      ['2027-W03', 'jan', 'Node basics'],
+    ],
+    'the source week itself is skipped',
+  );
+  const copy = repeated.db.steps.filter((s) => s.plan === repeated.created[0].id);
+  assert.equal(copy.length, 4);
+  assert.ok(
+    copy.every((s) => !s.done),
+    'copied items start open',
+  );
+  assert.equal(
+    copy.find((s) => s.text === 'Item b').day,
+    '2027-01-13',
+    'Wednesday stays Wednesday',
+  );
+  assert.equal(copy.find((s) => s.text === 'Item b').minutes, 45);
+  assert.deepEqual(roadmapProblems(repeated.db), []);
+  assert.equal(
+    copyWeek(repeated.db, 'w1', ['2027-W02'], id).created.length,
+    0,
+    'a week already holding the same plan is skipped',
+  );
+  const month = copyMonth(db, 'jan', '2027-02', id);
+  assert.deepEqual(
+    month.created.map((p) => [p.level, p.period]),
+    [
+      ['month', '2027-02'],
+      ['week', '2027-W05'],
+      ['week', '2027-W06'],
+    ],
+    'January weeks 1 and 2 become February weeks 1 and 2',
+  );
+  assert.equal(month.created[0].parent, 'q1');
+  assert.ok(month.created.slice(1).every((p) => p.parent === month.created[0].id));
+  assert.deepEqual(roadmapProblems(month.db), []);
+  assert.equal(copyMonth(month.db, 'jan', '2027-02', id).created.length, 0);
+});
+
+test('year review: per-category progress, weekly streaks and what needs attention', async () => {
+  const { yearRecap } = await import('./roadmap.ts');
+  const today = '2027-01-21';
+  const recap = yearRecap(sample(today), 2027, today);
+  assert.equal(recap.elapsed, 3);
+  assert.equal(recap.total, 52);
+  const [engineering, academics, health] = recap.categories;
+  assert.equal(engineering.category.id, 'engineering');
+  assert.equal(engineering.progress, 0.7);
+  assert.equal(engineering.pace, 'ahead');
+  assert.deepEqual(engineering.quarters, [0.7, null, null, null]);
+  assert.deepEqual(engineering.weeks, [0, 3, 2]);
+  assert.equal(engineering.itemsDone, 5);
+  assert.equal(engineering.itemsPlanned, 8);
+  assert.equal(engineering.activeWeeks, 2);
+  assert.equal(engineering.streak, 2);
+  assert.equal(engineering.best, 2);
+  assert.equal(engineering.lastActive, '2027-W03');
+  assert.deepEqual(engineering.plans, { done: 0, active: 5, dropped: 0 });
+  assert.equal(academics.progress, 0);
+  assert.equal(academics.itemsDone, 0);
+  assert.equal(academics.lastActive, null);
+  assert.equal(health.progress, 0.5);
+  assert.equal(health.streak, 1);
+  assert.equal(Math.round(recap.overall * 100), 40);
+  assert.equal(recap.itemsDone, 7);
+  assert.equal(recap.activeWeeks, 2);
+  assert.equal(recap.strongest.id, 'engineering');
+  assert.equal(recap.attention.id, 'academics');
+  assert.equal(recap.quietFor, 3);
+  const future = yearRecap(sample(today), 2028, today);
+  assert.equal(future.elapsed, 0);
+  assert.equal(future.itemsDone, 0);
+  assert.equal(yearRecap(sample(today), 2026, today).elapsed, 53);
+});
+
+test('AI suggestions: off without a key, only plan fields are sent, replies are cleaned, shared daily limit', async () => {
+  const pg = new PGlite();
+  const query = async (text, params = []) => (await pg.query(text, params)).rows;
+  const base = {
+    SPARK_OWNER_EMAIL: 'owner@example.invalid',
+    SPARK_OWNER_PASSWORD_HASH: await hashPassword('correct horse battery'),
+    SPARK_SESSION_SECRET: 'z'.repeat(40),
+  };
+  const sent = [];
+  let reply =
+    '{"items": ["1. Backend foundations", "APIs and databases", "- AI basics", "Ship it", "extra"]}';
+  const fakeGroq = async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }));
+  };
+  const make = (env) => {
+    const handle = createSpark({ query, env, fetch: fakeGroq });
+    let cookie = '';
+    return async (op, body = {}) => {
+      const response = await handle(
+        new Request('http://127.0.0.1:4557/api/spark', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-spark': '1',
+            origin: 'http://127.0.0.1:4557',
+            ...(cookie ? { cookie } : {}),
+          },
+          body: JSON.stringify({ op, ...body }),
+        }),
+      );
+      const setCookie = response.headers.get('set-cookie');
+      if (setCookie) cookie = setCookie.split(';')[0];
+      return { status: response.status, body: await response.json() };
+    };
+  };
+  try {
+    const plain = make(base);
+    await plain('login', { email: base.SPARK_OWNER_EMAIL, password: 'correct horse battery' });
+    const periods = ['Q1 · Jan–Mar', 'Q2 · Apr–Jun', 'Q3 · Jul–Sep', 'Q4 · Oct–Dec'];
+    assert.equal((await plain('suggest', { title: 'Elite engineer', periods })).status, 404);
+    const call = make({ ...base, GROQ_API_KEY: 'test-key', SPARK_AI_DAILY_LIMIT: '3' });
+    await call('login', { email: base.SPARK_OWNER_EMAIL, password: 'correct horse battery' });
+    assert.equal((await call('suggest', { title: '', periods })).status, 400);
+    assert.equal((await call('suggest', { title: 'Elite engineer', periods: [] })).status, 400);
+    const quarters = await call('suggest', {
+      kind: 'periods',
+      title: 'Become an elite-level engineer',
+      outcome: 'Ship backend and AI projects',
+      parent: '',
+      periods,
+      notes: 'private notes must not travel',
+    });
+    assert.equal(quarters.status, 200);
+    assert.deepEqual(quarters.body.items, [
+      'Backend foundations',
+      'APIs and databases',
+      'AI basics',
+      'Ship it',
+    ]);
+    const asked = sent[0].messages.map((m) => m.content).join('\n');
+    assert.match(asked, /Become an elite-level engineer/);
+    assert.match(asked, /Q1 · Jan–Mar \| Q2 · Apr–Jun/);
+    assert.equal(asked.includes('private notes'), false);
+    reply = 'Here you go:\n1. Express routing\n2. Middleware\n- Error handling';
+    const items = await call('suggest', { kind: 'items', title: 'Node basics', outcome: '' });
+    assert.deepEqual(items.body.items, [
+      'Here you go:',
+      'Express routing',
+      'Middleware',
+      'Error handling',
+    ]);
+    assert.equal((await call('suggest', { kind: 'items', title: 'Node basics' })).status, 200);
+    assert.equal(
+      (await call('suggest', { kind: 'items', title: 'Node basics' })).status,
+      429,
+      'the daily AI limit is shared',
+    );
+  } finally {
+    await pg.close();
+  }
+});

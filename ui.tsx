@@ -130,7 +130,8 @@ export type Dialog = {
     | 'breakdown'
     | 'categories'
     | 'item'
-    | 'review';
+    | 'review'
+    | 'recap';
   id?: string;
   level?: RoadmapLevel;
   period?: string;

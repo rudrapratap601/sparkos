@@ -436,6 +436,13 @@ type Link = {
   aiConsent: boolean;
   allowAi: (value: boolean) => void;
   coach: (intent: 'day' | 'start' | 'week', items: CoachItem[], name: string) => Promise<string>;
+  suggest: (input: {
+    kind: 'periods' | 'items';
+    title: string;
+    outcome: string;
+    parent?: string;
+    periods?: string[];
+  }) => Promise<string[]>;
   sync: (prefer?: Prefer) => Promise<void>;
   history: () => Promise<Snapshot[]>;
   backup: () => Promise<void>;
@@ -684,6 +691,8 @@ export function useWorkspace({ initial, scope, me, expire, signedOut }: Boot, ed
         },
         coach: async (intent, items, name) =>
           (await call<{ text: string }>('coach', { intent, items, name }, 22000)).text,
+        suggest: async (input) =>
+          (await call<{ items: string[] }>('suggest', input, 22000)).items,
         restore: (id) => point(id),
         logout: async (everywhere = false) => {
           await writes.current;
@@ -840,9 +849,11 @@ export function SyncSettings() {
           </Heading>
           <Txt size={13} color={c.sub}>
             Optional. When you ask for a summary, SPARK sends the visible recommendation titles and
-            reasons — which can include goal, habit, activity and roadmap plan names — plus your greeting name to Groq
-            through your Vercel server. Reflections, emails and raw history are never sent. Rule-based
-            suggestions work without it.
+            reasons — which can include goal, habit, activity and roadmap plan names — plus your
+            greeting name to Groq through your Vercel server. When you ask Roadmap for suggestions, it
+            sends only that plan's title and outcome, the title of the plan above it and the period
+            names. Reflections, notes, emails and raw history are never sent. Rule-based suggestions
+            work without it.
           </Txt>
           <Choices
             options={['Off', 'Allow on this device'] as const}

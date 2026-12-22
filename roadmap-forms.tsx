@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Plus,
+  Sparkles,
   Trash2,
 } from 'lucide-react-native';
 import {
@@ -35,6 +36,8 @@ import {
   closeWeek,
   childPeriods,
   childPlans,
+  copyMonth,
+  copyWeek,
   defaultYear,
   descendants,
   levelNames,
@@ -50,17 +53,20 @@ import {
   removePlan,
   roadmapProblems,
   scheduleItem,
+  shiftPeriod,
   shiftWeek,
   stepsOf,
   tintNames,
   tintOf,
   weekDays,
   weekItems,
+  yearRecap,
   SHORT_MONTHS,
   type ReviewChoice,
 } from './roadmap';
 import { lastRemoval, shownYear } from './roadmap-store';
-import { Dot, MiniBar, PaceBadge } from './roadmap-parts';
+import { useLink } from './cloud';
+import { Dot, MiniBar, PaceBadge, percent } from './roadmap-parts';
 import {
   Btn,
   Caption,
@@ -229,6 +235,64 @@ function PeriodPicker({
 const basisOptions = (level: RoadmapLevel) =>
   [level === 'week' ? 'Checklist' : 'Sub-plans', 'My number', 'SPARK goal'] as const;
 
+type Link = NonNullable<ReturnType<typeof useLink>>;
+// Optional AI help through your own server. Hidden unless the server has a Groq key; asks once
+// per device. Suggestions only fill the form; nothing is saved until you press the save button.
+function AiSuggest({ label, run }: { label: string; run: (link: Link) => Promise<void> }) {
+  const link = useLink();
+  const { c } = useApp();
+  const [state, setState] = useState<{ busy?: boolean; error?: string; consent?: boolean }>({});
+  if (!link?.ai) return null;
+  const go = async () => {
+    if (!link.aiConsent) return setState({ consent: true });
+    setState({ busy: true });
+    try {
+      await run(link);
+      setState({});
+    } catch (error) {
+      setState({
+        error: error instanceof Error ? error.message : 'AI suggestions are unavailable.',
+      });
+    }
+  };
+  return (
+    <Col gap={6}>
+      <Btn
+        small
+        tone="soft"
+        icon={Sparkles}
+        title={state.busy ? 'Asking…' : label}
+        disabled={state.busy}
+        onPress={go}
+      />
+      {state.consent && (
+        <Col gap={6}>
+          <Hint>
+            Send this plan's title and outcome, the title of the plan above it and the period names
+            to Groq for suggestions? Nothing else from your workspace is sent.
+          </Hint>
+          <Row gap={8}>
+            <Btn
+              small
+              title="Allow on this device"
+              onPress={() => {
+                link.allowAi(true);
+                setState({});
+              }}
+            />
+            <Btn small tone="text" title="Not now" onPress={() => setState({})} />
+          </Row>
+        </Col>
+      )}
+      {!!state.error && (
+        <Txt size={12} color={c.red}>
+          {state.error}
+        </Txt>
+      )}
+    </Col>
+  );
+}
+
 export function PlanForm({ id, level, period, category, parent }: Dialog) {
   const { db, c, today, change, close, notify, open } = useApp();
   const existing = db.plans.find((p) => p.id === id);
@@ -299,30 +363,65 @@ export function PlanForm({ id, level, period, category, parent }: Dialog) {
       order: existing ? data.order : nextOrder(db, data.period, data.category),
     };
   };
+  // Applies the form to a workspace: the plan itself, its category for sub-plans, its checklist.
+  const persist = (plan: RoadmapPlan) => (s: typeof db) => {
+    let plans = existing ? s.plans.map((p) => (p.id === plan.id ? plan : p)) : [...s.plans, plan];
+    if (existing && existing.category !== plan.category) {
+      const under = new Set(descendants(s, plan.id).map((p) => p.id));
+      plans = plans.map((p) => (under.has(p.id) ? { ...p, category: plan.category } : p));
+    }
+    const steps =
+      plan.level === 'week'
+        ? [
+            ...s.steps.filter((x) => x.plan !== plan.id),
+            ...items.map((x, order) => ({ ...x, plan: plan.id, order })),
+          ]
+        : s.steps;
+    return { ...s, plans, steps };
+  };
   const save = () => {
     const plan = build();
     if (!plan) return;
-    const apply = (s: typeof db) => {
-      let plans = existing ? s.plans.map((p) => (p.id === plan.id ? plan : p)) : [...s.plans, plan];
-      if (existing && existing.category !== plan.category) {
-        const under = new Set(descendants(s, plan.id).map((p) => p.id));
-        plans = plans.map((p) => (under.has(p.id) ? { ...p, category: plan.category } : p));
-      }
-      const steps =
-        plan.level === 'week'
-          ? [
-              ...s.steps.filter((x) => x.plan !== plan.id),
-              ...items.map((x, order) => ({ ...x, plan: plan.id, order })),
-            ]
-          : s.steps;
-      return { ...s, plans, steps };
-    };
+    const apply = persist(plan);
     const problems = roadmapProblems(apply(db));
     if (problems.length)
       return warn('This change would break the plan tree. Check the period and parent.');
     change(apply);
     close();
     notify(existing ? 'Plan saved' : `${levelNames[plan.level]} plan added`);
+  };
+  // Templates: save the edits, then reuse this week or month as the start of later ones.
+  const reuse = (count: number) => {
+    const plan = build();
+    if (!plan || !existing) return;
+    const apply = persist(plan);
+    if (roadmapProblems(apply(db)).length)
+      return warn('This change would break the plan tree. Check the period and parent.');
+    const targets = Array.from({ length: count }, (_, i) => shiftPeriod(plan.period, i + 1));
+    const run = (s: typeof db, makeId: () => string) =>
+      plan.level === 'week'
+        ? copyWeek(apply(s), plan.id, targets, makeId)
+        : copyMonth(apply(s), plan.id, targets[0], makeId);
+    // Try once to report the result, then apply the same ids to the live workspace.
+    const ids: string[] = [];
+    const trial = run(db, () => {
+      const id = key();
+      ids.push(id);
+      return id;
+    });
+    if (!trial.created.length)
+      return warn(
+        `${targets.map((t) => periodLabel(t)).join(', ')} already ${targets.length === 1 ? 'has' : 'have'} this plan.`,
+      );
+    const made = trial.created
+      .filter((p) => p.level === plan.level)
+      .map((p) => periodLabel(p.period));
+    change((s) => {
+      let n = 0;
+      return run(s, () => ids[n++] ?? key()).db;
+    });
+    close();
+    notify(`Copied to ${made.join(', ')}`);
   };
   const remove = () => {
     if (!existing) return;
@@ -561,6 +660,30 @@ export function PlanForm({ id, level, period, category, parent }: Dialog) {
             />
             <Btn small tone="soft" icon={Plus} title="Add item" onPress={addItem} />
           </Row>
+          <AiSuggest
+            label="Suggest items with AI"
+            run={async (link) => {
+              if (!data.title.trim()) throw new Error('Give the week plan a title first.');
+              const names = await link.suggest({
+                kind: 'items',
+                title: data.title.trim(),
+                outcome: data.outcome.trim(),
+                parent: choices.find((p) => p.id === parentId)?.title,
+              });
+              setItems((list) => [
+                ...list,
+                ...names
+                  .filter((name) => !list.some((x) => x.text.toLowerCase() === name.toLowerCase()))
+                  .map((text, i) => ({
+                    id: key(),
+                    plan: data.id,
+                    text: text.slice(0, 300),
+                    done: false,
+                    order: list.length + i,
+                  })),
+              ]);
+            }}
+          />
         </Col>
       )}
       <Col gap={8}>
@@ -672,6 +795,27 @@ export function PlanForm({ id, level, period, category, parent }: Dialog) {
       {existing?.level === 'week' && (
         <Btn tone="line" title="Carry unfinished items to next week" onPress={carry} />
       )}
+      {(existing?.level === 'week' || existing?.level === 'month') && (
+        <Col gap={8}>
+          <Caption>Use as a template</Caption>
+          <Row gap={8} style={{ flexWrap: 'wrap' }}>
+            <Btn
+              small
+              tone="line"
+              title={existing.level === 'week' ? 'Copy to next week' : 'Copy to next month'}
+              onPress={() => reuse(1)}
+            />
+            {existing.level === 'week' && (
+              <Btn small tone="line" title="Repeat for the next 4 weeks" onPress={() => reuse(4)} />
+            )}
+          </Row>
+          <Hint>
+            {existing.level === 'week'
+              ? 'Copies the title, outcome and checklist. Items start unticked and keep their weekday.'
+              : 'Copies this month and its week plans into next month, week by week.'}
+          </Hint>
+        </Col>
+      )}
       {existing && (
         <Btn
           tone={confirming ? 'danger' : 'text'}
@@ -696,6 +840,7 @@ export function BreakDownForm({ id }: Dialog) {
   const level = below[parent.level]!;
   const kids = childPlans(db, parent.id);
   const periods = childPeriods(parent.period);
+  const unplanned = periods.filter((period) => !kids.some((k) => k.period === period));
   const save = () => {
     const made = breakDown(db, parent, titles, key);
     if (!made.length) return close();
@@ -737,6 +882,30 @@ export function BreakDownForm({ id }: Dialog) {
           />
         );
       })}
+      {unplanned.length > 0 && (
+        <AiSuggest
+          label="Suggest with AI"
+          run={async (link) => {
+            // Only empty fields are filled, so skip the call when there is nothing left to fill.
+            if (unplanned.every((period) => titles[period]?.trim()))
+              throw new Error('Every field has a title. Clear one to get a suggestion for it.');
+            const names = await link.suggest({
+              kind: 'periods',
+              title: parent.title,
+              outcome: parent.outcome,
+              parent: db.plans.find((p) => p.id === parent.parent)?.title,
+              periods: unplanned.map((period) => periodLabel(period, 'long')),
+            });
+            setTitles((all) => {
+              const next = { ...all };
+              unplanned.forEach((period, i) => {
+                if (!next[period]?.trim() && names[i]) next[period] = names[i].slice(0, 160);
+              });
+              return next;
+            });
+          }}
+        />
+      )}
       <Btn title={`Add ${levelNames[level].toLowerCase()} plans`} onPress={save} />
     </>
   );
@@ -1236,6 +1405,124 @@ export function WeekReviewForm({ period }: Dialog) {
         multiline
       />
       <Btn title="Close the week" onPress={save} />
+    </>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  const { c } = useApp();
+  return (
+    <Col gap={2} style={{ minWidth: 110, flexGrow: 1 }}>
+      <Txt size={22} w={4}>
+        {value}
+      </Txt>
+      <Txt size={12} color={c.sub}>
+        {label}
+      </Txt>
+    </Col>
+  );
+}
+
+// Year review: progress, quarters, week-by-week activity and streaks for every category.
+export function RecapForm({ period }: Dialog) {
+  const { db, c, today } = useApp();
+  const year = Number(period ?? today.slice(0, 4));
+  const recap = yearRecap(db, year, today);
+  const headline =
+    recap.elapsed === 0
+      ? `${year} has not started yet`
+      : recap.elapsed === recap.total && Number(today.slice(0, 4)) > year
+        ? `${year} · the full year`
+        : `${year} · week ${recap.elapsed} of ${recap.total}`;
+  return (
+    <>
+      <Txt size={15} w={3}>
+        {headline}
+      </Txt>
+      <Row gap={12} style={{ flexWrap: 'wrap' }}>
+        <Stat
+          label="overall progress"
+          value={recap.overall === null ? '—' : percent(recap.overall)}
+        />
+        <Stat label="items finished" value={String(recap.itemsDone)} />
+        <Stat label={`weeks with progress of ${recap.elapsed}`} value={String(recap.activeWeeks)} />
+      </Row>
+      {recap.strongest && (
+        <Hint>
+          Strongest: {recap.strongest.name}
+          {recap.attention
+            ? ` · Needs attention: ${recap.attention.name}${
+                recap.quietFor >= 2
+                  ? `, nothing finished for ${recap.quietFor} weeks`
+                  : ', behind pace'
+              }`
+            : ''}
+        </Hint>
+      )}
+      {recap.categories.map((row) => {
+        const tint = tintOf(row.category.tint, c.night);
+        return (
+          <Col
+            key={row.category.id}
+            gap={10}
+            style={{ padding: 14, borderRadius: 14, backgroundColor: tint.paper }}
+          >
+            <Row gap={8}>
+              <Dot category={row.category} />
+              <Txt size={15} w={3} color={tint.ink} style={styles.flex}>
+                {row.category.name}
+              </Txt>
+              {row.progress !== null && (
+                <Txt size={14} w={3} color={tint.ink}>
+                  {percent(row.progress)}
+                </Txt>
+              )}
+              {row.pace && <PaceBadge state={row.pace} />}
+            </Row>
+            <Row gap={8}>
+              {row.quarters.map((q, i) => (
+                <Col key={i} flex={1} gap={4}>
+                  <Txt size={11} w={2} color={tint.ink}>
+                    Q{i + 1} {q === null ? '—' : percent(q)}
+                  </Txt>
+                  <MiniBar value={q ?? 0} color={tint.edge} width={56} />
+                </Col>
+              ))}
+            </Row>
+            <Row gap={2} style={{ flexWrap: 'wrap' }}>
+              {Array.from({ length: recap.total }, (_, i) => {
+                const count = row.weeks[i];
+                return (
+                  <View
+                    key={i}
+                    accessibilityLabel={`W${i + 1}: ${count === undefined ? 'not started' : `${count} finished`}`}
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 2,
+                      backgroundColor: count ? tint.edge : 'transparent',
+                      borderWidth: count ? 0 : 1,
+                      borderColor: count === undefined ? c.rule : tint.edge,
+                      opacity: count === undefined ? 0.5 : 1,
+                    }}
+                  />
+                );
+              })}
+            </Row>
+            <Txt size={12} color={tint.ink}>
+              {row.itemsDone} of {row.itemsPlanned} items finished · progress in {row.activeWeeks}{' '}
+              of {recap.elapsed} weeks · streak {row.streak} wk (best {row.best}) · plans{' '}
+              {row.plans.done} done, {row.plans.active} active
+              {row.plans.dropped ? `, ${row.plans.dropped} dropped` : ''}
+            </Txt>
+          </Col>
+        );
+      })}
+      <Hint>
+        Each square is one week of {year}: filled when at least one item in that category was
+        finished. Progress in a week counts the items of that week's plans, including ones carried
+        in.
+      </Hint>
     </>
   );
 }

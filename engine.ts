@@ -13,11 +13,24 @@ import {
   shortDay,
   type Habit,
   type Method,
+  type RoadmapLevel,
   type Task,
   type Workspace,
 } from './model.ts';
 import { betterSlot, focusStats, goalPace, netFocus } from './insights.ts';
-import { paceOf, periodLabel, periodOfDay, periodRange, progressOf, stepsOf } from './roadmap.ts';
+import {
+  childPeriods,
+  childPlans,
+  contains,
+  paceOf,
+  periodLabel,
+  periodOfDay,
+  periodRange,
+  progressOf,
+  shiftWeek,
+  stepsOf,
+  weekItems,
+} from './roadmap.ts';
 
 export type Evidence = 'Observation' | 'Pattern' | 'Experiment';
 export type Action =
@@ -38,7 +51,15 @@ export type Action =
   | { kind: 'log' }
   | { kind: 'tab'; tab: 'Plan' | 'Review' | 'Track' | 'Goals' }
   | { kind: 'item'; id: string }
-  | { kind: 'roadmap'; id?: string; view?: 'Week' | 'Month' | 'Quarter'; period?: string };
+  | { kind: 'review'; period: string }
+  | {
+      kind: 'roadmap';
+      id?: string;
+      view?: 'Week' | 'Month' | 'Quarter';
+      period?: string;
+      level?: RoadmapLevel;
+      category?: string;
+    };
 export type Kind =
   | 'start'
   | 'check'
@@ -53,7 +74,10 @@ export type Kind =
   | 'focus'
   | 'method'
   | 'boost'
-  | 'week';
+  | 'week'
+  | 'next'
+  | 'stage'
+  | 'quiet';
 export type Recommendation = {
   id: string;
   kind: Kind;
@@ -349,6 +373,107 @@ export function recommend(
     }
   }
 
+
+  // Roadmap beyond this week: next week unplanned, month or quarter behind, a quiet category.
+  if (live && s.plans.length) {
+    const value = progressOf(s, today);
+    const week = periodOfDay('week', today);
+    const next = shiftWeek(week, 1);
+    const weekday = (localDate(today).getDay() + 6) % 7;
+    const categories = s.categories.filter((c) => !c.archived);
+    const names = (list: string[]) =>
+      list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+    if (weekday >= 4) {
+      // From Friday: categories with work this week or a plan covering next week, but no week plan.
+      const missing = categories.filter((c) => {
+        const mine = s.plans.filter((p) => p.category === c.id && p.status === 'active');
+        const committed = mine.some(
+          (p) => (p.level === 'week' && p.period === week) || (p.level !== 'week' && contains(p.period, next)),
+        );
+        return committed && !mine.some((p) => p.level === 'week' && p.period === next);
+      });
+      if (missing.length)
+        add({
+          id: `next:${next}`,
+          kind: 'next',
+          title: `Plan next week · ${periodLabel(next)}`,
+          reason: `${names(missing.map((c) => c.name))} ${missing.length === 1 ? 'has' : 'have'} no plan for ${periodLabel(next, 'long')} yet. The weekly review carries unfinished items over and sets each focus in one pass.`,
+          evidence: 'Observation',
+          score: weekday === 6 ? 66 : weekday === 5 ? 60 : 54,
+          label: 'Weekly review',
+          action: { kind: 'review', period: week },
+        });
+    }
+    for (const level of ['month', 'quarter'] as const) {
+      const period = periodOfDay(level, today);
+      for (const plan of s.plans) {
+        if (plan.level !== level || plan.period !== period || plan.status !== 'active') continue;
+        const progress = value(plan);
+        const pace = paceOf(plan, progress, today);
+        // Judge only once a quarter of the period has passed; early weeks say little.
+        if (pace.state !== 'behind' || pace.elapsed < 0.25) continue;
+        const category = s.categories.find((c) => c.id === plan.category)?.name ?? 'Roadmap';
+        const gap = Math.round((pace.elapsed - progress) * 100);
+        const unit = level === 'month' ? 'week' : 'month';
+        const parts = childPeriods(plan.period);
+        const kids = childPlans(s, plan.id).filter((k) => k.status !== 'dropped');
+        const open = parts.filter(
+          (p) => periodRange(p).end >= today && !kids.some((k) => k.period === p),
+        );
+        const coverage =
+          plan.basis === 'children'
+            ? ` ${kids.length} of ${plural(parts.length, unit)} planned${open.length ? `; ${names(open.map((p) => periodLabel(p)))} still open` : ''}.`
+            : '';
+        add({
+          id: `stage:${plan.id}`,
+          kind: 'stage',
+          title: `${plan.title} is behind`,
+          reason: `${category} · ${Math.round(progress * 100)}% done with ${Math.round(pace.elapsed * 100)}% of ${periodLabel(period, 'long')} gone.${coverage} Plan the smallest next step that moves it.`,
+          evidence: 'Observation',
+          score:
+            level === 'month'
+              ? Math.min(76, 60 + Math.round(gap / 4))
+              : Math.min(72, 56 + Math.round(gap / 5)),
+          label: level === 'month' ? 'Open month' : 'Open quarter',
+          action: { kind: 'roadmap', view: level === 'month' ? 'Month' : 'Quarter', period },
+        });
+      }
+    }
+    // A category with an active plan but nothing finished in the last two full weeks or this week.
+    const recent = [shiftWeek(week, -2), shiftWeek(week, -1)];
+    const doneIn = (category: string, period: string) =>
+      weekItems(s, period).filter((x) => x.plan.category === category && x.step.done).length;
+    const depth = { year: 0, quarter: 1, month: 2, week: 3 };
+    for (const c of categories) {
+      const intent = s.plans
+        .filter(
+          (p) =>
+            p.category === c.id &&
+            p.status === 'active' &&
+            p.level !== 'week' &&
+            periodRange(p.period).start <= periodRange(recent[0]).start &&
+            periodRange(p.period).end >= today,
+        )
+        .sort((a, b) => depth[b.level] - depth[a.level])[0];
+      if (!intent || [...recent, week].some((p) => doneIn(c.id, p) > 0)) continue;
+      const planned = s.plans.some(
+        (p) => p.level === 'week' && p.period === week && p.category === c.id && p.status === 'active',
+      );
+      add({
+        id: `quiet:${c.id}:${week}`,
+        kind: 'quiet',
+        title: `${c.name} has been quiet for two weeks`,
+        reason: `No ${c.name} items were finished in ${periodLabel(recent[0])} or ${periodLabel(recent[1])}, while “${intent.title}” is active. One small step this week restarts it.`,
+        evidence: 'Observation',
+        score: 47,
+        label: planned ? 'Open week' : 'Plan this week',
+        action: planned
+          ? { kind: 'roadmap', view: 'Week', period: week }
+          : { kind: 'roadmap', level: 'week', period: week, category: c.id },
+      });
+    }
+  }
+
   if (live) {
     const missed = s.tasks
       .filter(
@@ -485,6 +610,7 @@ export function recommend(
         item.kind === 'streak' ||
         item.kind === 'pace' ||
         item.kind === 'week' ||
+        item.kind === 'stage' ||
         item.kind === 'start'
           ? 2
           : 1)

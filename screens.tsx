@@ -4,7 +4,7 @@ import { netFocus, focusStreak } from './insights';
 import { Coach } from './coach';
 import CalendarBoard from './calendar';
 import Roadmap from './roadmap-view';
-import { RoadmapToday } from './roadmap-zoom';
+import { RoadmapRecapCard, RoadmapToday } from './roadmap-zoom';
 import { useState } from 'react';
 import { Image, View, StyleSheet, useWindowDimensions } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -1273,6 +1273,7 @@ function Review() {
         <FocusToday />
         <LearningCard />
         <Stats />
+        <RoadmapRecapCard />
         <Reflection />
         <Card>
           <Heading title="Session log" />

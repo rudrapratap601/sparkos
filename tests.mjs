@@ -629,3 +629,56 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
     },
   );
 }
+
+if (process.env.SPARK_BROWSER_TEST === '1') {
+  const { chromium } = await import('playwright-core');
+  test(
+    'roadmap templates and year review: repeat a week, skip copies that exist, review the year',
+    { timeout: 60000 },
+    async () => {
+      const browser = await chromium.launch({ channel: 'chrome', headless: true });
+      try {
+        const page = await (
+          await browser.newContext({ viewport: { width: 1440, height: 950 } })
+        ).newPage();
+        page.setDefaultTimeout(6000);
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        const click = (name) => press(page, name);
+        const button = (name) => page.getByRole('button', { name, exact: true }).first();
+        const words = (text) => page.getByText(text, { exact: true }).first().waitFor();
+        // Wednesday of 2027-W10: W09 finished 3 items, W10 has 2 of 5 Engineering and 2 of 4 Health.
+        await page.clock.setFixedTime(new Date('2027-03-10T10:00:00'));
+        await page.goto('http://127.0.0.1:4381/');
+        await click('Roadmap');
+        await click('Week view');
+        await click('Open plan REST APIs with Express');
+        await click('Repeat for the next 4 weeks');
+        await words('Copied to W11, W12, W13, W14');
+        // The copy keeps the checklist and its weekdays, with every item unticked.
+        await click('Next week');
+        await button('Open plan REST APIs with Express').waitFor();
+        await button('Complete CRUD API with Express').waitFor();
+        assert.equal(await button('Undo CRUD API with Express').count(), 0);
+        // Copying again finds the week already planned instead of duplicating it.
+        await click('Previous week');
+        await click('Open plan REST APIs with Express');
+        await click('Copy to next week');
+        await words('W11 already has this plan.');
+        await click('Close');
+        await click('Year view');
+        await click('Year review');
+        await words('2027 · week 10 of 52');
+        await page.getByText(/^5 of 8 items finished · progress in 2 of 10 weeks/).first().waitFor();
+        await click('Close');
+        await click('Review');
+        await words('7 items finished · progress in 2 of 10 weeks');
+        await click('Open year review');
+        await words('2027 · week 10 of 52');
+        assert.deepEqual(errors, []);
+      } finally {
+        await browser.close();
+      }
+    },
+  );
+}
