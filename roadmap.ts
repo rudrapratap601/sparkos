@@ -199,8 +199,21 @@ export function stepsOf(db: Pick<Workspace, 'steps'>, id: string) {
 
 const clamp = (n: number) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
 
+// A week checklist's progress. Items weigh by their minutes; an item without minutes weighs the
+// average of those that have them, so a plain checklist still counts every item equally.
+export function checklistProgress(list: PlanStep[]) {
+  if (!list.length) return 0;
+  const timed = list.filter((s) => s.minutes);
+  const usual = timed.length ? timed.reduce((n, s) => n + s.minutes!, 0) / timed.length : 1;
+  const weight = (s: PlanStep) => s.minutes ?? usual;
+  const total = list.reduce((n, s) => n + weight(s), 0);
+  return total ? list.filter((s) => s.done).reduce((n, s) => n + weight(s), 0) / total : 0;
+}
+
 // Progress from 0 to 1. Done counts fully; week plans use their checklist; higher levels average
 // their active sub-plans, so an unplanned or unstarted sub-plan honestly pulls the parent down.
+// A plan that follows a SPARK goal stops counting goal progress when its period ends, so a past
+// period keeps the result it had.
 export function progressOf(db: Workspace, today: string) {
   const kids = new Map<string, RoadmapPlan[]>();
   for (const plan of db.plans) {
@@ -219,10 +232,10 @@ export function progressOf(db: Workspace, today: string) {
       result = clamp(plan.measure.value / plan.measure.target);
     else if (plan.basis === 'goal' && db.goals.some((g) => g.id === plan.goal)) {
       const goal = db.goals.find((g) => g.id === plan.goal)!;
-      result = clamp(goalProgress(db, goal, today) / goal.target);
+      const end = periodRange(plan.period).end;
+      result = clamp(goalProgress(db, goal, end < today ? end : today) / goal.target);
     } else if (plan.level === 'week') {
-      const list = items.get(plan.id) ?? [];
-      result = list.length ? list.filter((s) => s.done).length / list.length : 0;
+      result = checklistProgress(items.get(plan.id) ?? []);
     } else if (!path.has(plan.id)) {
       const list = kids.get(plan.id) ?? [];
       const next = new Set(path).add(plan.id);
@@ -386,6 +399,145 @@ export function movePlan(db: Workspace, id: string, period: string): Workspace {
   const fallback = parentOptions(db, plan.level, period, plan.category)[0];
   const moved = { ...plan, period, parent: keep ? plan.parent : (fallback?.id ?? '') };
   return { ...db, plans: db.plans.map((p) => (p.id === id ? moved : p)) };
+}
+
+// Moves a plan and everything under it to another period of its level. Each sub-plan keeps its
+// position (the second month stays the second month; a fifth week lands in the last week of a
+// shorter month) and dated checklist items keep their weekday.
+export function moveTree(db: Workspace, id: string, period: string): Workspace {
+  const root = db.plans.find((p) => p.id === id);
+  if (!root || parsePeriod(period)?.level !== root.level || root.period === period) return db;
+  const moves = new Map<string, string>();
+  const detached = new Set<string>();
+  const place = (plan: RoadmapPlan, target: string) => {
+    moves.set(plan.id, target);
+    const before = childPeriods(plan.period);
+    const after = childPeriods(target);
+    for (const kid of db.plans.filter((k) => k.parent === plan.id)) {
+      const index = before.indexOf(kid.period);
+      if (index < 0 || !after.length) detached.add(kid.id);
+      else place(kid, after[Math.min(index, after.length - 1)]);
+    }
+  };
+  place(root, period);
+  const parent = db.plans.find((p) => p.id === root.parent);
+  const keep = parent && contains(parent.period, period);
+  const fallback = parentOptions(db, root.level, period, root.category).find(
+    (p) => !moves.has(p.id),
+  );
+  const periods = new Map(db.plans.map((p) => [p.id, p.period]));
+  return {
+    ...db,
+    plans: db.plans.map((p) => {
+      if (detached.has(p.id)) return { ...p, parent: '' };
+      const next = moves.get(p.id);
+      if (!next) return p;
+      if (p.id === id)
+        return { ...p, period: next, parent: keep ? p.parent : (fallback?.id ?? '') };
+      return { ...p, period: next };
+    }),
+    steps: db.steps.map((s) => {
+      const next = moves.get(s.plan);
+      if (!next || !s.day) return s;
+      const from = periodRange(periods.get(s.plan)!).start;
+      return { ...s, day: shift(periodRange(next).start, daysBetween(from, s.day)) };
+    }),
+  };
+}
+
+// Copies a plan and its active sub-plans into the same period as "… (copy)", items unticked.
+export function duplicatePlan(
+  db: Workspace,
+  id: string,
+  makeId: () => string,
+): { db: Workspace; copy?: RoadmapPlan } {
+  const root = db.plans.find((p) => p.id === id);
+  if (!root) return { db };
+  const tree = [root, ...descendants(db, id).filter((p) => p.status !== 'dropped')];
+  const ids = new Map(tree.map((p) => [p.id, makeId()]));
+  const plans = tree
+    .filter((p) => p.id === id || ids.has(p.parent))
+    .map((p): RoadmapPlan => ({
+      ...p,
+      id: ids.get(p.id)!,
+      parent: p.id === id ? p.parent : ids.get(p.parent)!,
+      title: p.id === id ? `${p.title} (copy)`.slice(0, 160) : p.title,
+      status: 'active',
+      order: p.id === id ? nextOrder(db, p.period, p.category) : p.order,
+      ...(p.measure ? { measure: { ...p.measure, value: 0 } } : {}),
+    }));
+  const kept = new Set(plans.map((p) => p.id));
+  const steps = db.steps
+    .filter((s) => ids.has(s.plan) && kept.has(ids.get(s.plan)!))
+    .map((s) => ({ ...s, id: makeId(), plan: ids.get(s.plan)!, done: false }));
+  return {
+    db: { ...db, plans: [...db.plans, ...plans], steps: [...db.steps, ...steps] },
+    copy: plans[0],
+  };
+}
+
+// Undo for any roadmap edit, recorded as the difference it made and applied by id, so edits made
+// since (on this or another device) stay.
+export type RoadmapUndo = {
+  created: { plans: string[]; steps: string[] };
+  before: { plans: RoadmapPlan[]; steps: PlanStep[] };
+};
+const same = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
+  return [...keys].every((k) => same(x[k], y[k]));
+};
+export function undoFor(before: Workspace, after: Workspace): RoadmapUndo {
+  const diff = <T extends { id: string }>(old: T[], now: T[]) => {
+    const was = new Map(old.map((x) => [x.id, x]));
+    const is = new Map(now.map((x) => [x.id, x]));
+    return {
+      created: now.filter((x) => !was.has(x.id)).map((x) => x.id),
+      before: old.filter((x) => !is.has(x.id) || !same(is.get(x.id), x)),
+    };
+  };
+  const plans = diff(before.plans, after.plans);
+  const steps = diff(before.steps, after.steps);
+  return {
+    created: { plans: plans.created, steps: steps.created },
+    before: { plans: plans.before, steps: steps.before },
+  };
+}
+export function applyUndo(db: Workspace, undo: RoadmapUndo): Workspace {
+  const gone = new Set(undo.created.plans);
+  const goneSteps = new Set(undo.created.steps);
+  const oldPlans = new Map(undo.before.plans.map((p) => [p.id, p]));
+  const oldSteps = new Map(undo.before.steps.map((s) => [s.id, s]));
+  const plans = db.plans.filter((p) => !gone.has(p.id)).map((p) => oldPlans.get(p.id) ?? p);
+  for (const p of undo.before.plans) if (!plans.some((x) => x.id === p.id)) plans.push(p);
+  const categories = new Set(db.categories.map((c) => c.id));
+  const kept = plans.filter((p) => categories.has(p.category));
+  const ids = new Set(kept.map((p) => p.id));
+  // A parent removed elsewhere in the meantime leaves its restored sub-plan at the top level.
+  const fixed = kept.map((p) => (p.parent && !ids.has(p.parent) ? { ...p, parent: '' } : p));
+  const steps = db.steps.filter((s) => !goneSteps.has(s.id)).map((s) => oldSteps.get(s.id) ?? s);
+  for (const s of undo.before.steps) if (!steps.some((x) => x.id === s.id)) steps.push(s);
+  return { ...db, plans: fixed, steps: steps.filter((s) => ids.has(s.plan)) };
+}
+
+// Focus time logged against checklist items: a session names its item, or ran on a calendar
+// block made from that item.
+export function itemFocus(db: Pick<Workspace, 'sessions' | 'tasks'>) {
+  const fromTask = new Map(db.tasks.filter((t) => t.item).map((t) => [t.id, t.item!]));
+  const minutes = new Map<string, { minutes: number; sessions: number }>();
+  for (const s of db.sessions) {
+    const item = s.item ?? fromTask.get(s.task);
+    if (!item) continue;
+    const net = Math.max(0, s.ms - (s.focus?.distracted ?? 0) - (s.focus?.idle ?? 0));
+    const entry = minutes.get(item) ?? { minutes: 0, sessions: 0 };
+    entry.minutes += Math.round(net / 60000);
+    entry.sessions++;
+    minutes.set(item, entry);
+  }
+  return minutes;
 }
 
 // Moves every plan from one category into another (used to merge or delete a category).

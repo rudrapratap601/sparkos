@@ -3,6 +3,8 @@
 import {
   agenda,
   clock,
+  currentGoals,
+  currentHabits,
   draftSlots,
   duration,
   localDate,
@@ -141,7 +143,7 @@ export function recommend(
   const live = day === today;
   const clockNow = live ? nowMinute : s.wake;
 
-  if (!s.goals.length)
+  if (!currentGoals(s).length)
     add({
       id: 'start:goal',
       kind: 'start',
@@ -152,7 +154,7 @@ export function recommend(
       label: 'Create goal',
       action: { kind: 'goal' },
     });
-  if (!s.habits.length)
+  if (!currentHabits(s).length)
     add({
       id: 'start:habit',
       kind: 'start',
@@ -180,7 +182,7 @@ export function recommend(
     });
   }
 
-  for (const h of s.habits) {
+  for (const h of currentHabits(s)) {
     const mark = markFor(s, h, day);
     const streak = habitStreak(s, h, shift(day, -1));
     if (!mark.met && day <= today) {
@@ -237,7 +239,7 @@ export function recommend(
 
   const week = Array.from({ length: 8 }, (_, i) => shift(day < today ? today : day, i));
   const drafted: Task[] = [];
-  for (const g of s.goals) {
+  for (const g of currentGoals(s)) {
     const done = progress(s, g, day) >= g.target;
     if (done || g.date < day || (g.started && g.started > day)) continue;
     const pace = goalPace(s, g, day);
@@ -498,7 +500,7 @@ export function recommend(
     const remaining = agenda(s, today)
       .filter((t) => !t.done && t.time + t.minutes > nowMinute)
       .reduce((n, t) => n + t.time + t.minutes - Math.max(t.time, nowMinute), 0);
-    const reserve = s.habits.reduce((n, h) => {
+    const reserve = currentHabits(s).reduce((n, h) => {
       const left = h.minimum - markFor(s, h, today).amount;
       return n + (h.minimum > 0 && left > 0 ? Math.ceil((h.minutes * left) / h.minimum) : 0);
     }, 0);
@@ -570,7 +572,7 @@ export function recommend(
 
   const minutesOn = (date: string) =>
     s.sessions.filter((r) => r.date === date).reduce((n, r) => n + netFocus(r.ms, r.focus), 0) / 60000;
-  for (const h of s.habits) {
+  for (const h of currentHabits(s)) {
     const met: number[] = [];
     const missed: number[] = [];
     for (let i = 1; i <= 28; i++) {

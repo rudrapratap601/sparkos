@@ -66,7 +66,7 @@ SPARK's recommendations are computed locally by rules and work without AI. Groq 
 | Device-only reflections | Stay on that browser or installation. Never sent to the server, Groq, exports or restore points. |
 | A reflection you explicitly sync | **Reflection → Sync this reflection → Confirm**. Stored with the workspace; **Stop syncing this note** keeps a local copy and removes it from the account on the next sync. Never sent to Groq. |
 | Restore points | Up to 30 in `spark.snapshots`: the first change of each UTC day, manual points and a safety copy before every restore. Reflections, synced notes and running timers are excluded. |
-| Dismissed recommendations, AI consent, greeting name, shield sites | Local to the device. |
+| Dismissed recommendations, AI consent, greeting name, shield sites, whether achievements show | Local to the device. |
 
 ### Sync, conflicts and recovery
 
@@ -87,28 +87,55 @@ SPARK's recommendations are computed locally by rules and work without AI. Groq 
 The **Roadmap** tab plans a year top-down and tracks it bottom-up: year → quarter → month → week (a checklist).
 
 - Every plan belongs to a category. You start with Engineering, Academics (BCA) and Health.
-- **Categories** lets you add more, rename, recolour, reorder, archive (hidden, history kept) or delete. Deleting a category first moves its plans to another one.
-- **Desktop timeline:** each category is a lane across the year's weeks, with a line marking today. **Phone:** a month-by-month glance. **Outline:** the whole tree, with checklists.
+- **Categories** lets you add more, rename, recolour, give each an icon, reorder, archive (hidden, history kept) or delete. Deleting a category first moves its plans to another one.
+- **Habits beside categories:** in **Categories**, link habits to a category (for example Daily walk → Health). The lane shows how many of the last 7 days met each habit's target. Habits never change plan percentages.
+- **Desktop timeline:** each category is a lane across the year's weeks, with a line marking today. **Phone:** a month-by-month glance. **Outline:** the whole tree, with checklists; it opens around today (the current quarter, month and week) and fully for a year you plan ahead.
 - Tap any slot to add a plan.
 - **Break down** names a plan's quarters, months or weeks in one step.
+- **Rename in place** in the Outline: the pencil (desktop) or a long press on the title.
+- **Move:** change a plan's period in its editor and everything under it moves too — each sub-plan to the same position, dated items to the same weekday. On the desktop timeline you can also drag a week, month or quarter plan to another slot in its lane.
+- **Duplicate** copies a plan with its active sub-plans and unticked items into the same period.
 - A week plan can **carry unfinished items** to next week.
 - **Templates:** a week plan can be copied to next week or **repeated for the next 4 weeks** (checklist copied unticked, same weekdays); a month plan can be **copied to next month** with its week plans. Weeks that already hold the same plan are skipped.
-- A deleted plan can be **undone** for a few seconds.
-- **Progress:** week checklists roll up into months, quarters, years and category totals. A plan can instead follow a number you track or a SPARK goal.
+- **Undo** for 15 seconds after deleting, breaking down, copying, duplicating, moving, dragging or closing a week. Undo works by record, so edits made in the meantime (or on another device) stay.
+- **Progress:** week checklists roll up into months, quarters, years and category totals. Items with minutes (for example, ones you scheduled) weigh by their minutes; others weigh the average. A plan can instead follow a number you track or a SPARK goal; a goal-based plan stops counting when its period ends, so past periods keep their result.
 - **On track / behind / ahead** compares progress with how much of the period has passed.
 - **Zoom:** Year, Quarter, Month, Week or Outline (or tap a quarter, month or week label on the timeline).
 - **Week view:**
-  - give each checklist item a day with one tap;
+  - give each checklist item a day with one tap, or drag it to another day with the mouse (desktop);
   - open an item to **add it to the calendar** as a timed block (it shows in Plan and Today);
-  - when every block for an item is finished, the item ticks itself.
+  - when every block for an item is finished, the item ticks itself;
+  - **study time:** an item's editor shows the focus minutes logged on it. **Log a study session** there (or pick the item in **Log session**) to record time from StudyOS or elsewhere; timer sessions on a block made from the item count automatically. Study time never ticks an item.
+- **Day view:** tap a day's name in the Week or Month view to see that day's roadmap items, its calendar blocks, and this week's items without a day to pull in.
 - **Weekly review** (Week view, or the Today card on your review day): carry over, finish or drop each unfinished item; set next week's focus per category; add one private journal line.
 - The **Today** screen shows a "Roadmap · this week" card with today's items.
 - **Year review** (Year view toolbar, or **Review → Open year review**): overall and per-category progress, quarter bars, one square per week that shows when you finished items, streaks, and which category needs attention.
 - **Suggest with AI** is optional — see the Groq section above.
 - Weeks run Monday to Sunday (ISO). Each week belongs to the month holding its Thursday, so 2027 has 52 weeks and W1 is 4–10 January.
-- Roadmap data syncs like everything else. The workspace format is now version 3 (2 added the roadmap, 3 links calendar blocks to items).
+- Roadmap data syncs like everything else. The workspace format is now version 4 (2 added the roadmap, 3 links calendar blocks to items, 4 adds chapters, category icons, habit links and import markers).
   - Older data upgrades automatically.
   - Once a device saves a newer version, the server refuses saves from an out-of-date copy of the app, so it can't strip what it doesn't know. Reloading that copy fixes it.
+
+## Habit history import
+
+**Track → Import habit history** (or **Settings → Import habit history**) brings in daily values from a spreadsheet you kept before SPARK.
+
+- The CSV needs a `Date` column (YYYY-MM-DD) and one column per habit, named like `Naam jaap (repetitions)`, `Exercise & walk (minutes)` or `Sleep (hours)`. Choose the file, or paste the text on a phone.
+- The preview shows every column before anything changes. Each column becomes a new habit (with a daily target suggested from your last four weeks) or goes into an existing habit with the same unit; you can skip any column.
+- `NO` counts as a zero day, `UNKNOWN` or an empty cell stays empty, and hours are stored as minutes (shown as hours for hour-sized habits).
+- A value such as `3.45` in an hours column could mean 3.45 hours or 3 h 45 min. Those are **held for review** until you choose **Decimal hours** or **Hours.minutes**; values far outside the usual range are held too.
+- Days you have already logged are never overwritten, and importing the same file again adds nothing twice.
+- **Undo this import** removes only the values it added that you have not changed since, and the habits it created if nothing else is logged for them.
+- A study/work column stays its own habit; it is not turned into focus sessions.
+
+## Journey: chapters, trends and milestones
+
+**Review → Open journey** (or **Settings → Chapters and journey**).
+
+- **Chapters** group a part of life, such as a semester. Add goals and habits to a chapter in its editor.
+- **Close chapter** picks what continues (habits are ticked by default) and where it goes: a new chapter (named for you, e.g. Semester 4 → Semester 5), another open chapter, or none. Everything not carried forward is archived: it leaves Today, Goals, Track, planning and recommendations, but its history stays and the closed chapter's summary (goals, habit consistency, focus) is measured over its own dates. **Reopen chapter** brings it all back.
+- **Long-term trends:** the last 12 months of focus time, each habit's share of days on target with its average, and roadmap items finished. Arrows compare the last three months with the three before, and only appear once there is earlier data.
+- **Milestones:** streaks of 7, 30, 100 and 365 days, lifetime totals in round numbers, days on target, focus hours, roadmap items and completed goals — the closest three with progress bars, and the ones reached with their date. **Hide** turns achievements off on that device.
 
 ## Recommendation engine
 
@@ -166,7 +193,7 @@ Node 24 and npm.
 
 - `npm run build:web` then `npm run preview` — a **local-only demo** at <http://127.0.0.1:4381/> with sample data and no API.
 - `npm run dev:api` — the same page with the real API. It uses `DATABASE_URL` if set, otherwise a temporary in-memory Postgres; owner values come from your shell environment.
-- `npm run check` — TypeScript. `npm test` — model, roadmap, recommendation engine, API with in-memory Postgres, and the shield fixture; with the demo running, set `SPARK_BROWSER_TEST=1` for Chrome layout, touch, offline, calendar, roadmap and transfer tests.
+- `npm run check` — TypeScript. `npm test` — model, roadmap, journey and habit import, recommendation engine, API with in-memory Postgres, and the shield fixture; with the demo running, set `SPARK_BROWSER_TEST=1` for Chrome layout, touch, offline, calendar, roadmap (including drag and drop), import, chapters and transfer tests.
 - `npm run test:sync` — the real API handler with in-memory Postgres and two Chrome sessions: owner login, wrong password, offline edits, conflict choice, private and synced notes, restore, AI consent and roadmap AI suggestions with a fake Groq, and sign-out on all devices. No Neon, Vercel or Groq credentials are used, so this is not a test of your hosted accounts or a physical Android phone.
 
 [Neon plans](https://neon.com/docs/introduction/plans) · [Vercel Functions](https://vercel.com/docs/functions/runtimes/node-js) · [Groq models](https://console.groq.com/docs/models) · [Groq rate limits](https://console.groq.com/docs/rate-limits) · [Chrome web apps on Android](https://support.google.com/chrome/answer/9658361?hl=en&co=GENIE.Platform%3DAndroid) · [Digital Wellbeing](https://support.google.com/android/answer/9346420?hl=en) · [EAS internal builds](https://docs.expo.dev/build/internal-distribution/)

@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import Svg, { Rect, Line as Rule, Text as Label, Polyline, Circle } from 'react-native-svg';
 import { MessageCircle, WandSparkles, X, CheckCircle2, Plus } from 'lucide-react-native';
 import { Btn, Col, Row, Card, Heading, Line, Press, IconBtn, Txt, styles, useApp } from './ui';
-import { clock, draftSlots, shift, shortDay } from './model';
+import { clock, currentGoals, draftSlots, shift, shortDay } from './model';
 import { goalPace, betterSlot } from './insights';
 
 type Pace = ReturnType<typeof goalPace> & { color: string };
@@ -279,7 +279,7 @@ export function Coach() {
   const [info, explain] = useState(false);
   const data = useMemo(
     () =>
-      db.goals.map((g, i) => ({
+      currentGoals(db).map((g, i) => ({
         ...goalPace(db, g, asOf),
         color: [c.accent, c.violet, c.blue, c.amber, c.red][i % 5],
       })),

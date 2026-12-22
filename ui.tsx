@@ -131,7 +131,10 @@ export type Dialog = {
     | 'categories'
     | 'item'
     | 'review'
-    | 'recap';
+    | 'recap'
+    | 'import'
+    | 'chapter'
+    | 'journey';
   id?: string;
   level?: RoadmapLevel;
   period?: string;
@@ -144,6 +147,7 @@ export type Dialog = {
   minutes?: number;
   copy?: string;
   title?: string;
+  item?: string; // a roadmap checklist item
 };
 export type Context = {
   db: Workspace;
@@ -232,25 +236,31 @@ export function Caption({ children, color }: Child & { color?: string }) {
 export function Press({
   children,
   onPress,
+  onLongPress,
   label,
   disabled,
   style,
   hover,
   testID,
+  drop,
 }: Child & {
   onPress: PressableProps['onPress'];
+  onLongPress?: PressableProps['onLongPress'];
   label: string;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   hover?: string;
   testID?: string;
+  drop?: string; // marks a drag-and-drop zone on the web
 }) {
   return (
     <Pressable
+      {...((drop ? { dataSet: { drop } } : {}) as object)}
       accessibilityRole="button"
       accessibilityLabel={label}
       testID={testID}
       onPress={onPress}
+      onLongPress={onLongPress}
       disabled={disabled}
       style={({ pressed, hovered }: any) => [
         style,

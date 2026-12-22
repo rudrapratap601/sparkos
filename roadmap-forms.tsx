@@ -10,13 +10,18 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Plus,
   Sparkles,
+  Timer,
   Trash2,
 } from 'lucide-react-native';
 import {
+  categoryIcons,
   clock,
+  currentHabits,
   hourMinute,
+  isCurrent,
   isoWeek,
   isoWeekStart,
   key,
@@ -40,8 +45,11 @@ import {
   copyWeek,
   defaultYear,
   descendants,
+  duplicatePlan,
+  itemFocus,
   levelNames,
   mergeCategory,
+  moveTree,
   nextOrder,
   paceOf,
   parentOptions,
@@ -64,9 +72,9 @@ import {
   SHORT_MONTHS,
   type ReviewChoice,
 } from './roadmap';
-import { lastRemoval, shownYear } from './roadmap-store';
+import { shownYear, undoable } from './roadmap-store';
 import { useLink } from './cloud';
-import { Dot, MiniBar, PaceBadge, percent } from './roadmap-parts';
+import { CATEGORY_ICONS, Dot, MiniBar, PaceBadge, percent } from './roadmap-parts';
 import {
   Btn,
   Caption,
@@ -108,6 +116,15 @@ function Warning({ text }: { text: string }) {
       {text}
     </Txt>
   ) : null;
+}
+// An id source that replays the same ids each time it is restarted, so an edit computed once for
+// its undo record and again on the live workspace creates identical rows.
+function repeatable() {
+  const ids: string[] = [];
+  return () => {
+    let n = 0;
+    return () => ((ids[n] ??= key()), ids[n++]);
+  };
 }
 const whole = (value: string, min: number) =>
   /^\d+$/.test(value) && Number(value) >= min && Number(value) <= 9999999;
@@ -364,8 +381,11 @@ export function PlanForm({ id, level, period, category, parent }: Dialog) {
     };
   };
   // Applies the form to a workspace: the plan itself, its category for sub-plans, its checklist.
+  // A new period moves the plan with its sub-plans and the weekdays of its items.
   const persist = (plan: RoadmapPlan) => (s: typeof db) => {
-    let plans = existing ? s.plans.map((p) => (p.id === plan.id ? plan : p)) : [...s.plans, plan];
+    const moving = !!existing && existing.period !== plan.period;
+    const fields = moving ? { ...plan, period: existing.period } : plan;
+    let plans = existing ? s.plans.map((p) => (p.id === plan.id ? fields : p)) : [...s.plans, plan];
     if (existing && existing.category !== plan.category) {
       const under = new Set(descendants(s, plan.id).map((p) => p.id));
       plans = plans.map((p) => (under.has(p.id) ? { ...p, category: plan.category } : p));
@@ -377,7 +397,8 @@ export function PlanForm({ id, level, period, category, parent }: Dialog) {
             ...items.map((x, order) => ({ ...x, plan: plan.id, order })),
           ]
         : s.steps;
-    return { ...s, plans, steps };
+    const next = { ...s, plans, steps };
+    return moving ? moveTree(next, plan.id, plan.period) : next;
   };
   const save = () => {
     const plan = build();
@@ -386,9 +407,32 @@ export function PlanForm({ id, level, period, category, parent }: Dialog) {
     const problems = roadmapProblems(apply(db));
     if (problems.length)
       return warn('This change would break the plan tree. Check the period and parent.');
-    change(apply);
+    if (existing && existing.period !== plan.period) {
+      const moved = descendants(db, existing.id).length;
+      undoable(
+        db,
+        change,
+        `Moved “${plan.title}” to ${periodLabel(plan.period, 'long')}${moved ? ` with ${moved} sub-plan${moved === 1 ? '' : 's'}` : ''}`,
+        'move',
+        apply,
+      );
+    } else change(apply);
     close();
     notify(existing ? 'Plan saved' : `${levelNames[plan.level]} plan added`);
+  };
+  const duplicate = () => {
+    if (!existing) return;
+    const ids = repeatable();
+    const copies = descendants(db, existing.id).filter((p) => p.status !== 'dropped').length;
+    undoable(
+      db,
+      change,
+      `Duplicated “${existing.title}”${copies ? ` with ${copies} sub-plan${copies === 1 ? '' : 's'}` : ''}`,
+      'duplicate',
+      (s) => duplicatePlan(s, existing.id, ids()).db,
+    );
+    close();
+    notify('Copy added in the same period');
   };
   // Templates: save the edits, then reuse this week or month as the start of later ones.
   const reuse = (count: number) => {
@@ -416,7 +460,7 @@ export function PlanForm({ id, level, period, category, parent }: Dialog) {
     const made = trial.created
       .filter((p) => p.level === plan.level)
       .map((p) => periodLabel(p.period));
-    change((s) => {
+    undoable(db, change, `Copied “${plan.title}” to ${made.join(', ')}`, 'copy', (s) => {
       let n = 0;
       return run(s, () => ids[n++] ?? key()).db;
     });
@@ -426,14 +470,14 @@ export function PlanForm({ id, level, period, category, parent }: Dialog) {
   const remove = () => {
     if (!existing) return;
     if (!confirming) return confirm(true);
-    const { removed } = removePlan(db, existing.id);
-    change((s) => removePlan(s, existing.id).db);
-    const others = removed.plans.length - 1;
-    lastRemoval.set({
-      label: `Deleted “${existing.title}”${others ? ` and ${others} sub-plan${others === 1 ? '' : 's'}` : ''}`,
-      removed,
-      at: Date.now(),
-    });
+    const others = descendants(db, existing.id).length;
+    undoable(
+      db,
+      change,
+      `Deleted “${existing.title}”${others ? ` and ${others} sub-plan${others === 1 ? '' : 's'}` : ''}`,
+      'delete',
+      (s) => removePlan(s, existing.id).db,
+    );
     close();
   };
   // Week plans: carry unfinished items into next week's plan in the same category.
@@ -517,17 +561,16 @@ export function PlanForm({ id, level, period, category, parent }: Dialog) {
       )}
       <Col gap={8}>
         <Caption>{levelNames[data.level]}</Caption>
-        {kids.length ? (
+        <PeriodPicker
+          level={data.level}
+          period={data.period}
+          onChange={(next) => patch({ period: next })}
+        />
+        {kids.length > 0 && existing && data.period !== existing.period && (
           <Hint>
-            {periodLabel(data.period, 'long')} · move or delete its sub-plans before changing the
-            period.
+            Saving moves its {under} sub-plan{under === 1 ? '' : 's'} along, each to the same place
+            in {periodLabel(data.period, 'long')}.
           </Hint>
-        ) : (
-          <PeriodPicker
-            level={data.level}
-            period={data.period}
-            onChange={(next) => patch({ period: next })}
-          />
         )}
       </Col>
       <Col gap={8}>
@@ -724,18 +767,20 @@ export function PlanForm({ id, level, period, category, parent }: Dialog) {
         {data.basis === 'goal' &&
           (db.goals.length ? (
             <Row gap={7} style={{ flexWrap: 'wrap' }}>
-              {db.goals.map((g) => (
-                <Chip
-                  key={g.id}
-                  label={`Follow goal ${g.name}`}
-                  selected={data.goal === g.id}
-                  onPress={() => patch({ goal: g.id })}
-                >
-                  <Txt size={13} w={2}>
-                    {g.name}
-                  </Txt>
-                </Chip>
-              ))}
+              {db.goals
+                .filter((g) => isCurrent(db, g) || g.id === data.goal)
+                .map((g) => (
+                  <Chip
+                    key={g.id}
+                    label={`Follow goal ${g.name}`}
+                    selected={data.goal === g.id}
+                    onPress={() => patch({ goal: g.id })}
+                  >
+                    <Txt size={13} w={2}>
+                      {g.name}
+                    </Txt>
+                  </Chip>
+                ))}
             </Row>
           ) : (
             <Hint>Create a SPARK goal on the Goals tab first.</Hint>
@@ -818,6 +863,15 @@ export function PlanForm({ id, level, period, category, parent }: Dialog) {
       )}
       {existing && (
         <Btn
+          tone="line"
+          icon={Copy}
+          title="Duplicate plan"
+          label={`Duplicate ${existing.title}`}
+          onPress={duplicate}
+        />
+      )}
+      {existing && (
+        <Btn
           tone={confirming ? 'danger' : 'text'}
           icon={Trash2}
           title={
@@ -844,11 +898,13 @@ export function BreakDownForm({ id }: Dialog) {
   const save = () => {
     const made = breakDown(db, parent, titles, key);
     if (!made.length) return close();
-    change((s) => ({ ...s, plans: [...s.plans, ...made] }));
+    const label = `${made.length} ${levelNames[level].toLowerCase()} plan${made.length === 1 ? '' : 's'} added`;
+    undoable(db, change, `${label} to “${parent.title}”`, 'break down', (s) => ({
+      ...s,
+      plans: [...s.plans, ...made],
+    }));
     close();
-    notify(
-      `${made.length} ${levelNames[level].toLowerCase()} plan${made.length === 1 ? '' : 's'} added`,
-    );
+    notify(label);
   };
   return (
     <>
@@ -951,11 +1007,29 @@ export function CategoriesForm() {
     notify('Category added');
   };
   const remove = (id: string, into?: string) => {
-    if (into) change((s) => mergeCategory(s, id, into));
-    else change((s) => ({ ...s, categories: s.categories.filter((x) => x.id !== id) }));
+    // Habits shown beside a removed category follow its plans, or are simply unlinked.
+    const relink = (s: typeof db) => ({
+      ...s,
+      habits: s.habits.map((h) => {
+        if (h.category !== id) return h;
+        const { category: _old, ...rest } = h;
+        return into ? { ...rest, category: into } : rest;
+      }),
+    });
+    if (into) change((s) => relink(mergeCategory(s, id, into)));
+    else change((s) => relink({ ...s, categories: s.categories.filter((x) => x.id !== id) }));
     setDeleting(null);
     notify(into ? 'Plans moved and category removed' : 'Category removed');
   };
+  const linkHabit = (habit: string, category: string) =>
+    change((s) => ({
+      ...s,
+      habits: s.habits.map((h) => {
+        if (h.id !== habit) return h;
+        const { category: old, ...rest } = h;
+        return old === category ? rest : { ...rest, category };
+      }),
+    }));
   return (
     <>
       <Hint>
@@ -969,7 +1043,7 @@ export function CategoriesForm() {
           <Col key={x.id} gap={8} style={{ opacity: x.archived ? 0.6 : 1 }}>
             <Row gap={8}>
               <Press
-                label={`Colour of ${x.name}`}
+                label={`Colour, icon and habits of ${x.name}`}
                 onPress={() => showPalette((v) => (v === x.id ? null : x.id))}
                 style={{
                   width: 30,
@@ -978,9 +1052,11 @@ export function CategoriesForm() {
                   backgroundColor: tint.paper,
                   borderWidth: 2,
                   borderColor: tint.edge,
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
               >
-                <View />
+                {x.icon ? <Dot category={x} size={8} /> : <View />}
               </Press>
               <NameField name={x.name} onCommit={(next) => update(x.id, { name: next })} />
               <Txt size={12} color={c.sub} style={{ width: 58 }}>
@@ -1019,31 +1095,85 @@ export function CategoriesForm() {
               />
             </Row>
             {palette === x.id && (
-              <Row gap={6} style={{ flexWrap: 'wrap', marginLeft: 38 }}>
-                {tintNames.map((t) => {
-                  const swatch = tintOf(t, c.night);
-                  return (
-                    <Press
-                      key={t}
-                      label={`${t} colour`}
-                      onPress={() => {
-                        update(x.id, { tint: t });
-                        showPalette(null);
-                      }}
-                      style={{
-                        width: 26,
-                        height: 26,
-                        borderRadius: 13,
-                        backgroundColor: swatch.edge,
-                        borderWidth: t === x.tint ? 3 : 0,
-                        borderColor: c.ink,
-                      }}
-                    >
-                      <View />
-                    </Press>
-                  );
-                })}
-              </Row>
+              <Col gap={10} style={{ marginLeft: 38 }}>
+                <Row gap={6} style={{ flexWrap: 'wrap' }}>
+                  {tintNames.map((t) => {
+                    const swatch = tintOf(t, c.night);
+                    return (
+                      <Press
+                        key={t}
+                        label={`${t} colour`}
+                        onPress={() => update(x.id, { tint: t })}
+                        style={{
+                          width: 26,
+                          height: 26,
+                          borderRadius: 13,
+                          backgroundColor: swatch.edge,
+                          borderWidth: t === x.tint ? 3 : 0,
+                          borderColor: c.ink,
+                        }}
+                      >
+                        <View />
+                      </Press>
+                    );
+                  })}
+                </Row>
+                <Row gap={4} style={{ flexWrap: 'wrap' }}>
+                  <Chip
+                    label={`No icon for ${x.name}`}
+                    selected={!x.icon}
+                    onPress={() => update(x.id, { icon: undefined })}
+                  >
+                    <Txt size={12} w={2} color={!x.icon ? c.accent : c.sub}>
+                      Dot
+                    </Txt>
+                  </Chip>
+                  {categoryIcons.map((icon) => {
+                    const Icon = CATEGORY_ICONS[icon];
+                    return (
+                      <Press
+                        key={icon}
+                        label={`${icon} icon for ${x.name}`}
+                        onPress={() => update(x.id, { icon })}
+                        style={{
+                          width: 32,
+                          height: 32,
+                          borderRadius: 9,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: x.icon === icon ? tint.paper : 'transparent',
+                          borderWidth: x.icon === icon ? 1.5 : 0,
+                          borderColor: tint.edge,
+                        }}
+                      >
+                        <Icon size={16} color={x.icon === icon ? tint.edge : c.sub} />
+                      </Press>
+                    );
+                  })}
+                </Row>
+                {currentHabits(db).length > 0 && (
+                  <Col gap={6}>
+                    <Txt size={12} color={c.sub}>
+                      Habits shown beside {x.name} as 7-day consistency (they never change plan
+                      progress):
+                    </Txt>
+                    <Row gap={6} style={{ flexWrap: 'wrap' }}>
+                      {currentHabits(db).map((h) => (
+                        <Chip
+                          key={h.id}
+                          label={`${h.category === x.id ? 'Unlink' : 'Link'} ${h.name} and ${x.name}`}
+                          selected={h.category === x.id}
+                          onPress={() => linkHabit(h.id, x.id)}
+                        >
+                          <Txt size={12} w={2} color={h.category === x.id ? c.accent : c.sub}>
+                            {h.name}
+                          </Txt>
+                        </Chip>
+                      ))}
+                    </Row>
+                  </Col>
+                )}
+              </Col>
             )}
             {deleting === x.id && (
               <Col
@@ -1128,7 +1258,7 @@ const dayName = (day: string) =>
 
 // One checklist item: its text, its day, and timed blocks on the calendar.
 export function ItemForm({ id }: Dialog) {
-  const { db, c, change, close, notify } = useApp();
+  const { db, c, change, close, notify, open } = useApp();
   const step = db.steps.find((s) => s.id === id);
   const plan = db.plans.find((p) => p.id === step?.plan);
   const [words, setWords] = useState(step?.text ?? '');
@@ -1144,6 +1274,7 @@ export function ItemForm({ id }: Dialog) {
   const category = db.categories.find((k) => k.id === plan.category);
   const days = weekDays(plan.period);
   const blocks = blocksOf(db, step.id);
+  const focus = itemFocus(db).get(step.id);
   const edit = (s: typeof db) => ({
     ...s,
     steps: s.steps.map((x) =>
@@ -1265,6 +1396,21 @@ export function ItemForm({ id }: Dialog) {
         finished, the item ticks itself.
       </Hint>
       <Btn tone="soft" icon={CalendarPlus} title="Add to calendar" onPress={schedule} />
+      <Line />
+      <Caption>Study time</Caption>
+      <Hint>
+        {focus
+          ? `${focus.minutes} min of focus across ${focus.sessions} session${focus.sessions === 1 ? '' : 's'}.`
+          : 'No focus sessions on this item yet.'}{' '}
+        Studied in StudyOS or elsewhere? Log it here; it counts toward this item without ticking it.
+      </Hint>
+      <Btn
+        tone="line"
+        icon={Timer}
+        title="Log a study session"
+        label={`Log a study session for ${step.text}`}
+        onPress={() => open({ kind: 'log', item: step.id })}
+      />
       <Warning text={error} />
       <Btn
         tone={confirming ? 'danger' : 'text'}
@@ -1300,8 +1446,17 @@ export function WeekReviewForm({ period }: Dialog) {
     (p) => p.level === 'week' && p.period === week && p.status !== 'dropped',
   );
   const save = () => {
+    // The roadmap part can be undone from the Roadmap tab; the journal line stays written.
+    const ids = repeatable();
+    undoable(
+      db,
+      () => {},
+      `${periodLabel(week)} closed`,
+      'close week',
+      (s) => closeWeek(s, week, choices, titles, ids()),
+    );
     change((s) => {
-      let result = closeWeek(s, week, choices, titles, key);
+      let result = closeWeek(s, week, choices, titles, ids());
       const line = note.trim();
       if (line)
         result = {

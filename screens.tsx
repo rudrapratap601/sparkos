@@ -5,6 +5,7 @@ import { Coach } from './coach';
 import CalendarBoard from './calendar';
 import Roadmap from './roadmap-view';
 import { RoadmapRecapCard, RoadmapToday } from './roadmap-zoom';
+import { JourneyCard } from './journey-view';
 import { useState } from 'react';
 import { Image, View, StyleSheet, useWindowDimensions } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -41,7 +42,11 @@ import {
   agenda,
   clock,
   compareMethods,
+  currentGoals,
+  currentHabits,
   duration,
+  habitUnit,
+  habitValue,
   focusTime,
   markFor,
   nextTask,
@@ -715,7 +720,7 @@ function Brief() {
 
 function InProgress() {
   const { day, db, c, navigate, open } = useApp();
-  const current = db.goals
+  const current = currentGoals(db)
     .map((goal) => ({ goal, value: progress(db, goal, day) }))
     .filter(({ goal, value }) => value < goal.target)
     .sort((a, b) => a.goal.date.localeCompare(b.goal.date));
@@ -761,7 +766,7 @@ function InProgress() {
       {current.length === 0 && (
         <Col gap={20} style={{ paddingTop: 12 }}>
           <Txt size={14} color="white">
-            {db.goals.length
+            {currentGoals(db).length
               ? 'Your targets are complete. Choose a new challenge.'
               : 'Give your next block a reason.'}
           </Txt>
@@ -968,7 +973,7 @@ function AgendaView() {
             </Txt>
             <Line />
             <Heading title="Protected habits" />
-            {db.habits
+            {currentHabits(db)
               .filter((h) => h.minimum > 0)
               .map((h) => (
                 <Row key={h.id}>
@@ -991,13 +996,26 @@ function AgendaView() {
     </Col>
   );
 }
+function Archived({ count, what }: { count: number; what: 'goal' | 'habit' }) {
+  const { c, open } = useApp();
+  if (!count) return null;
+  return (
+    <Press label={`Show archived ${what}s`} onPress={() => open({ kind: 'journey' })}>
+      <Txt size={13} color={c.sub}>
+        {count} {what}
+        {count === 1 ? '' : 's'} archived with closed chapters · see Journey
+      </Txt>
+    </Press>
+  );
+}
 function Goals() {
   const { db, c, day, open, split } = useApp();
+  const goals = currentGoals(db);
   return (
     <Col gap={18}>
       <Coach />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: '2%', rowGap: 18 }}>
-        {db.goals.map((g) => {
+        {goals.map((g) => {
           const count = progress(db, g, day);
           const next = db.tasks
             .filter((t) => t.goal === g.id && !t.done && t.day >= day)
@@ -1067,6 +1085,7 @@ function Goals() {
           );
         })}
       </View>
+      <Archived count={db.goals.length - goals.length} what="goal" />
     </Col>
   );
 }
@@ -1074,7 +1093,7 @@ function Tracker() {
   const { db, c, day, open } = useApp();
   return (
     <Col gap={16}>
-      {db.habits.map((h) => {
+      {currentHabits(db).map((h) => {
         const [Icon, bg, color] = habitStyle(h, c);
         const m = markFor(db, h, day);
         return (
@@ -1086,7 +1105,8 @@ function Tracker() {
                   {h.name}
                 </Txt>
                 <Txt size={13} color={c.sub}>
-                  {m.logged ? m.amount : 'Not logged'} / {m.target} {m.unit}
+                  {m.logged ? habitValue(m.amount, m.unit, m.usual) : 'Not logged'} /{' '}
+                  {habitValue(m.target, m.unit, m.usual)} {habitUnit(m.unit, m.usual)}
                   {m.full
                     ? ' · Usual target met'
                     : m.minimum && m.met
@@ -1134,7 +1154,7 @@ function Tracker() {
                       {shortDay(d).split(' ').pop()}
                     </Txt>
                     <Txt w={3} size={13} color={record.met ? color : c.sub} lines={1}>
-                      {record.logged ? record.amount : '–'}
+                      {record.logged ? habitValue(record.amount, record.unit, record.usual) : '–'}
                     </Txt>
                   </Press>
                 );
@@ -1146,6 +1166,13 @@ function Tracker() {
       <Txt color={c.sub} size={13}>
         Last seven days · select a date to update its log. A dash means not recorded, not zero.
       </Txt>
+      <Archived count={db.habits.length - currentHabits(db).length} what="habit" />
+      <Btn
+        tone="line"
+        title="Import habit history"
+        label="Import habit history from a CSV"
+        onPress={() => open({ kind: 'import' })}
+      />
     </Col>
   );
 }
@@ -1274,6 +1301,7 @@ function Review() {
         <LearningCard />
         <Stats />
         <RoadmapRecapCard />
+        <JourneyCard />
         <Reflection />
         <Card>
           <Heading title="Session log" />

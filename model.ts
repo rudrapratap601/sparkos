@@ -14,6 +14,7 @@ export type Goal = {
   target: number;
   metric: 'Checks' | 'Actions';
   date: string;
+  chapter?: string; // life chapter this goal belongs to; none means it is always current
 };
 export type Task = {
   id: string;
@@ -37,8 +38,13 @@ export type Habit = {
   minimum: number;
   minutes: number;
   icon: 'Walk' | 'Read' | 'Breathe' | 'Habit';
+  chapter?: string; // life chapter; a habit left in a closed chapter is archived with it
+  category?: string; // roadmap category that shows this habit's consistency
+  src?: string; // the history import that created it
 };
-export type Mark = { amount: number; usual: number; minimum: number; unit: string };
+// src marks an entry written by a history import; editing the entry removes it, so undoing the
+// import never touches a value you changed or logged yourself.
+export type Mark = { amount: number; usual: number; minimum: number; unit: string; src?: string };
 export type Breakdown = { distracted: number; idle: number; feedback?: 'accurate' | 'adjusted' };
 export type Timer = {
   focus?: Breakdown;
@@ -66,6 +72,7 @@ export type Session = {
   interruptions: number;
   result?: Result;
   checkedOn?: string;
+  item?: string; // roadmap checklist item this session worked on
 };
 export type HabitLog = Record<string, Record<string, Mark>>;
 export type Plan = {
@@ -77,7 +84,32 @@ export type Plan = {
 };
 // Roadmap: year → quarter → month → week plans, each in a category. Week plans hold a checklist.
 export type Tint = 'Mint' | 'Iris' | 'Coral' | 'Blue' | 'Gold' | 'Rose' | 'Teal' | 'Plum' | 'Olive' | 'Slate';
-export type Category = { id: string; name: string; tint: Tint; order: number; archived?: boolean };
+export const categoryIcons = [
+  'Code',
+  'Cap',
+  'Heart',
+  'Brain',
+  'Briefcase',
+  'Dumbbell',
+  'Book',
+  'Wallet',
+  'Music',
+  'Leaf',
+  'Users',
+  'Star',
+] as const;
+export type CategoryIcon = (typeof categoryIcons)[number];
+export type Category = {
+  id: string;
+  name: string;
+  tint: Tint;
+  order: number;
+  archived?: boolean;
+  icon?: CategoryIcon;
+};
+// A life chapter such as a semester or a job. Closing one archives the goals and habits that
+// were not carried forward; their history stays in place for review.
+export type Chapter = { id: string; name: string; start: string; end?: string; closed?: boolean };
 export type RoadmapLevel = 'year' | 'quarter' | 'month' | 'week';
 // children: roll up from sub-plans (or checklist items for weeks); measure: a number you update;
 // goal: the measured progress of a linked SPARK goal.
@@ -107,7 +139,7 @@ export type PlanStep = {
   order: number;
 };
 export type Workspace = {
-  version: 3;
+  version: 4;
   goals: Goal[];
   tasks: Task[];
   habits: Habit[];
@@ -124,13 +156,27 @@ export type Workspace = {
   categories: Category[];
   plans: RoadmapPlan[];
   steps: PlanStep[];
+  chapters: Chapter[];
 };
+// Goals and habits left in a closed chapter are archived: kept for history, out of daily use.
+export const isCurrent = (s: Pick<Workspace, 'chapters'>, item: { chapter?: string }) =>
+  !item.chapter || !s.chapters.some((c) => c.id === item.chapter && c.closed);
+export const currentGoals = (s: Pick<Workspace, 'chapters' | 'goals'>) =>
+  s.goals.filter((g) => isCurrent(s, g));
+export const currentHabits = (s: Pick<Workspace, 'chapters' | 'habits'>) =>
+  s.habits.filter((h) => isCurrent(s, h));
 // Fixed ids so two devices upgrading separately create identical rows instead of duplicates.
 export const startingCategories = (): Category[] => [
-  { id: 'engineering', name: 'Engineering', tint: 'Iris', order: 0 },
-  { id: 'academics', name: 'Academics (BCA)', tint: 'Gold', order: 1 },
-  { id: 'health', name: 'Health', tint: 'Mint', order: 2 },
+  { id: 'engineering', name: 'Engineering', tint: 'Iris', order: 0, icon: 'Code' },
+  { id: 'academics', name: 'Academics (BCA)', tint: 'Gold', order: 1, icon: 'Cap' },
+  { id: 'health', name: 'Health', tint: 'Mint', order: 2, icon: 'Heart' },
 ];
+// Icons the starting categories gain when older data upgrades (only where none is set).
+export const startingIcons: Record<string, CategoryIcon> = {
+  engineering: 'Code',
+  academics: 'Cap',
+  health: 'Heart',
+};
 export const key = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 11)}`;
 const pad = (value: number) => String(value).padStart(2, '0');
 export function dateKey(date = new Date()) {
@@ -172,6 +218,11 @@ export const clock = (n: number) =>
   `${Math.floor(n / 60) % 12 || 12}:${pad(n % 60)} ${n < 720 ? 'AM' : 'PM'}`;
 export const parseTime = (s: string) =>
   /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(s) ? Number(s.split(':')[0]) * 60 + Number(s.slice(-2)) : -1;
+// Habits measured in minutes with an hour-scale target (sleep, study) read better in hours.
+export const inHours = (unit: string, target: number) => unit === 'min' && target >= 120;
+export const habitValue = (amount: number, unit: string, target: number) =>
+  inHours(unit, target) ? String(Math.round((amount / 60) * 10) / 10) : String(amount);
+export const habitUnit = (unit: string, target: number) => (inHours(unit, target) ? 'h' : unit);
 export const duration = (minutes: number) =>
   minutes < 60
     ? `${minutes} min`
@@ -268,7 +319,7 @@ export function calendarMove(
 // Suggestions use only the goal fields and schedule. They do not read journal text,
 // create completion records, or move a previously accepted commitment.
 export function draftSlots(s: Workspace, days: string[], today: string, nowMinutes: number): Task[] {
-  const eligible = s.goals
+  const eligible = currentGoals(s)
     .filter((g) => progress(s, g, today) < g.target)
     .sort((a, b) => a.date.localeCompare(b.date));
   if (!eligible.length) return [];
@@ -276,7 +327,7 @@ export function draftSlots(s: Workspace, days: string[], today: string, nowMinut
   const load = new Map<string, number>();
   const available = days.filter((d) => d >= today && !s.busy[d]);
   for (const [index, day] of available.entries()) {
-    const leftForHabits = s.habits.reduce((n, h) => {
+    const leftForHabits = currentHabits(s).reduce((n, h) => {
       if (h.minimum <= 0) return n;
       const done = markFor(s, h, day).amount;
       return n + Math.ceil((h.minutes * Math.max(0, h.minimum - done)) / h.minimum);
@@ -371,11 +422,15 @@ export function markFor(s: Workspace, h: Habit, day: string) {
 export function logHabit(s: Workspace, h: Habit, day: string, value: number | null): Workspace {
   const items = { ...s.log[day] };
   if (value == null) delete items[h.id];
-  else
-    items[h.id] = {
-      ...(items[h.id] ?? { usual: h.target, minimum: h.minimum, unit: h.unit }),
-      amount: value,
+  else {
+    // A value you log yourself is no longer an imported one.
+    const { src: _imported, ...kept } = items[h.id] ?? {
+      usual: h.target,
+      minimum: h.minimum,
+      unit: h.unit,
     };
+    items[h.id] = { ...kept, amount: value };
+  }
   return { ...s, log: { ...s.log, [day]: items } };
 }
 export function complete(
@@ -401,6 +456,7 @@ export function complete(
     question: question.trim(),
     due: shift(t.day, 1),
     interruptions: timer.interruptions,
+    ...(t.item ? { item: t.item } : {}),
   };
   return {
     ...s,
@@ -423,6 +479,7 @@ export function logSession(
     method: Method;
     question: string;
     done: boolean;
+    item?: string; // the roadmap item this session worked on
   },
 ): Workspace {
   const id = key();
@@ -447,6 +504,7 @@ export function logSession(
     question: input.method === 'Other' ? '' : input.question.trim(),
     due: shift(input.day, 1),
     interruptions: 0,
+    ...(input.item ?? input.task?.item ? { item: input.item ?? input.task?.item } : {}),
   };
   return {
     ...s,
@@ -491,7 +549,7 @@ export function busyProposal(
   const original = agenda(s, day);
   const minimums: Record<string, number> = {};
   let reserved = 0;
-  for (const h of s.habits) {
+  for (const h of currentHabits(s)) {
     if (h.minimum <= 0) continue;
     const record = s.log[day]?.[h.id];
     const amount = record?.unit === h.unit ? record.amount : 0;
@@ -572,6 +630,7 @@ export function sample(day: string): Workspace {
       target: 8,
       metric: 'Checks',
       date: shift(day, 28),
+      chapter: 'chapter-sample',
     },
     {
       id: 'design',
@@ -587,7 +646,16 @@ export function sample(day: string): Workspace {
     },
   ];
   const habits: Habit[] = [
-    { id: 'walk', name: 'Daily walk', icon: 'Walk', unit: 'min', target: 30, minimum: 10, minutes: 10 },
+    {
+      id: 'walk',
+      name: 'Daily walk',
+      icon: 'Walk',
+      unit: 'min',
+      target: 30,
+      minimum: 10,
+      minutes: 10,
+      category: 'health',
+    },
     { id: 'read', name: 'Reading', icon: 'Read', unit: 'pages', target: 20, minimum: 0, minutes: 0 },
     {
       id: 'breath',
@@ -716,7 +784,7 @@ export function sample(day: string): Workspace {
     breath: { amount: 5, usual: 5, minimum: 3, unit: 'min' },
   };
   return {
-    version: 3,
+    version: 4,
     goals,
     tasks,
     habits,
@@ -731,6 +799,7 @@ export function sample(day: string): Workspace {
     dark: false,
     categories: startingCategories(),
     ...sampleRoadmap(day),
+    chapters: [{ id: 'chapter-sample', name: 'Semester 4', start: shift(day, -40) }],
   };
 }
 

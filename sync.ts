@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { startingCategories, validDate, type Workspace } from './model.ts';
+import {
+  categoryIcons,
+  startingCategories,
+  startingIcons,
+  validDate,
+  type Workspace,
+} from './model.ts';
 import { parsePeriod, roadmapProblems } from './roadmap.ts';
 
 // Deliberately allowlist every portable field. Never serialize a workspace and then
@@ -39,6 +45,7 @@ const goal = z.object({
   target: count.min(1),
   metric: z.enum(['Checks', 'Actions']),
   date: day,
+  chapter: id.optional(),
 });
 const habit = z
   .object({
@@ -49,9 +56,18 @@ const habit = z
     minimum: count,
     minutes: count,
     icon: z.enum(['Walk', 'Read', 'Breathe', 'Habit']),
+    chapter: id.optional(),
+    category: id.optional(),
+    src: id.optional(),
   })
   .refine((h) => h.minimum <= h.target);
-const mark = z.object({ amount: count, usual: count.min(1), minimum: count, unit: text });
+const mark = z.object({
+  amount: count,
+  usual: count.min(1),
+  minimum: count,
+  unit: text,
+  src: id.optional(),
+});
 const milliseconds = z.number().int().nonnegative();
 const details = z.object({
   distracted: milliseconds,
@@ -73,6 +89,7 @@ const session = z
     interruptions: count,
     checkedOn: day.optional(),
     result: z.enum(['Independent', 'Needed help', 'Not measured']).optional(),
+    item: id.optional(),
   })
   .refine((s) => !s.focus || s.focus.idle + s.focus.distracted <= s.ms);
 const category = z.object({
@@ -81,7 +98,17 @@ const category = z.object({
   tint: z.enum(['Mint', 'Iris', 'Coral', 'Blue', 'Gold', 'Rose', 'Teal', 'Plum', 'Olive', 'Slate']),
   order: count,
   archived: z.boolean().optional(),
+  icon: z.enum(categoryIcons).optional(),
 });
+const chapter = z
+  .object({
+    id,
+    name: z.string().trim().min(1).max(60),
+    start: day,
+    end: day.optional(),
+    closed: z.boolean().optional(),
+  })
+  .refine((c) => !c.end || c.end >= c.start);
 const roadmapPlan = z
   .object({
     id,
@@ -117,7 +144,7 @@ const plan = z.object({
 });
 const portable = z
   .object({
-    version: z.literal(3),
+    version: z.literal(4),
     wake: minute,
     bed: minute,
     weekly: count.max(6),
@@ -131,6 +158,7 @@ const portable = z
     categories: z.array(category),
     plans: z.array(roadmapPlan),
     steps: z.array(planStep),
+    chapters: z.array(chapter),
   })
   .refine((value) => {
     const goals = new Set(value.goals.map((g) => g.id));
@@ -142,6 +170,7 @@ const portable = z
       distinct(value.tasks) &&
       distinct(value.habits) &&
       distinct(value.sessions) &&
+      distinct(value.chapters) &&
       value.tasks.every((t) => !t.goal || goals.has(t.goal)) &&
       !roadmapProblems(value).length
     );
@@ -182,7 +211,8 @@ export function cloudData(db: Workspace): Wire {
   return cloud.parse({ ...portable.parse(db), active: db.active, shared: db.shared ?? {} });
 }
 // Each version only adds fields. Version 2 added the roadmap (version 1 data gains empty
-// roadmap lists and the starting categories); version 3 links calendar blocks to roadmap items.
+// roadmap lists and the starting categories); version 3 links calendar blocks to roadmap items;
+// version 4 adds life chapters, category icons, habit links and imported history markers.
 // Older app copies reject newer versions, so they cannot silently strip fields when syncing.
 export function upgrade(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
@@ -190,11 +220,25 @@ export function upgrade(raw: unknown): unknown {
   if (value.version === 1)
     value = { ...value, version: 2, categories: startingCategories(), plans: [], steps: [] };
   if (value.version === 2) value = { ...value, version: 3 };
+  if (value.version === 3) {
+    const categories = Array.isArray(value.categories) ? value.categories : [];
+    value = {
+      ...value,
+      version: 4,
+      chapters: [],
+      // Every device upgrades the same way, so the added icons never conflict.
+      categories: categories.map((c: Record<string, unknown>) =>
+        c && typeof c === 'object' && !c.icon && startingIcons[String(c.id)]
+          ? { ...c, icon: startingIcons[String(c.id)] }
+          : c,
+      ),
+    };
+  }
   return value;
 }
 export function blank(): Wire {
   return {
-    version: 3,
+    version: 4,
     wake: 480,
     bed: 1380,
     weekly: 0,
@@ -210,6 +254,7 @@ export function blank(): Wire {
     categories: startingCategories(),
     plans: [],
     steps: [],
+    chapters: [],
   };
 }
 export function unpack(
@@ -302,7 +347,7 @@ export function mergeData(base: Wire, local: Wire, remote: Wire, prefer?: Prefer
     [remote.wake, remote.bed],
   );
   const doc: Wire = {
-    version: 3,
+    version: 4,
     wake,
     bed,
     log,
@@ -318,6 +363,7 @@ export function mergeData(base: Wire, local: Wire, remote: Wire, prefer?: Prefer
     categories: mergeList('category', base.categories, local.categories, remote.categories),
     plans: mergeList('roadmap plan', base.plans, local.plans, remote.plans),
     steps: mergeList('roadmap item', base.steps, local.steps, remote.steps),
+    chapters: mergeList('chapter', base.chapters, local.chapters, remote.chapters),
   };
   if (doc.active && doc.sessions.some((s) => s.id === doc.active?.id)) doc.active = null;
   // An import may remove a goal while another device adds an action for it.

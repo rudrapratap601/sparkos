@@ -1,4 +1,5 @@
 import {
+  currentHabits,
   markFor,
   type Task,
   elapsed,
@@ -122,7 +123,7 @@ export function betterSlot(db: Workspace, task: Task, today: string, nowMinute: 
   const a = from.filter((t) => t.done).length;
   const b = to.filter((t) => t.done).length;
   if (b / to.length - a / from.length < 0.25) return;
-  const reserved = db.habits.reduce((minutes, h) => {
+  const reserved = currentHabits(db).reduce((minutes, h) => {
     const left = h.minimum - markFor(db, h, task.day).amount;
     return minutes + (left > 0 ? Math.ceil((h.minutes * left) / h.minimum) : 0);
   }, 0);

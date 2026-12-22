@@ -8,7 +8,7 @@ import {
   RecapForm,
   WeekReviewForm,
 } from './roadmap-forms';
-import { periodLabel } from './roadmap';
+import { linkedGoal, periodLabel, periodOfDay, weekItems } from './roadmap';
 import { logSession, occurrences, slotError, type Frequency } from './model';
 import React, { useState } from 'react';
 import {
@@ -48,9 +48,12 @@ import {
   agenda,
   busyProposal,
   clock,
+  currentGoals,
+  currentHabits,
   dateKey,
   duration,
   hourMinute,
+  isCurrent,
   key,
   logHabit,
   markFor,
@@ -95,6 +98,8 @@ import {
   type Dialog,
 } from './ui';
 import { FlowTimer, FlowSummary } from './flow';
+import { ImportForm } from './history-view';
+import { ChapterForm, JourneyView } from './journey-view';
 
 type Body = { children: React.ReactNode };
 const whole = (value: string, min = 1, max = 999999) =>
@@ -122,6 +127,9 @@ const modalTitles: Record<Dialog['kind'], string> = {
   item: 'Checklist item',
   review: 'Weekly review',
   recap: 'Year review',
+  import: 'Import habit history',
+  chapter: 'Chapter',
+  journey: 'Journey',
 };
 function Sheet({ children }: Body) {
   const { popup, c, close } = useApp();
@@ -324,11 +332,34 @@ function FindWorkspace() {
         openStudyOS().catch(() => notify('Could not open StudyOS.'));
       },
     });
+  if (query && matches('Journey chapters semester trends milestones achievements'))
+    results.push({
+      name: 'Journey',
+      hint: 'Chapters, 12-month trends and milestones',
+      icon: Route,
+      action: () => open({ kind: 'journey' }),
+    });
+  if (query && matches('Import habit history csv spreadsheet'))
+    results.push({
+      name: 'Import habit history',
+      hint: 'Bring in daily values from a CSV',
+      icon: Leaf,
+      action: () => open({ kind: 'import' }),
+    });
+  for (const chapter of db.chapters) {
+    if (query && matches(chapter.name))
+      results.push({
+        name: chapter.name,
+        hint: `Chapter${chapter.closed ? ' · closed' : ''}`,
+        icon: BookOpen,
+        action: () => open({ kind: 'chapter', id: chapter.id }),
+      });
+  }
   for (const g of db.goals) {
     if (matches(`${g.name} ${g.area} ${g.milestone}`))
       results.push({
         name: g.name,
-        hint: `Goal · ${g.area}`,
+        hint: `Goal · ${g.area}${isCurrent(db, g) ? '' : ' · archived'}`,
         icon: Target,
         action: () => open({ kind: 'goal', id: g.id }),
       });
@@ -337,7 +368,7 @@ function FindWorkspace() {
     if (matches(h.name))
       results.push({
         name: h.name,
-        hint: `Log habit · ${shortDay(day)}`,
+        hint: isCurrent(db, h) ? `Log habit · ${shortDay(day)}` : 'Habit · archived',
         icon: Leaf,
         action: () => open({ kind: 'mark', id: h.id, day }),
       });
@@ -414,9 +445,11 @@ function Add() {
         title="Goal activity"
         Icon={CalendarPlus}
         description={
-          db.goals.length ? 'A step toward an existing SPARK goal.' : 'Define a SPARK goal first.'
+          currentGoals(db).length
+            ? 'A step toward an existing SPARK goal.'
+            : 'Define a SPARK goal first.'
         }
-        act={() => open({ kind: db.goals.length ? 'task' : 'goal' })}
+        act={() => open({ kind: currentGoals(db).length ? 'task' : 'goal' })}
       />
       <Option
         title="Responsibility"
@@ -451,14 +484,27 @@ function Add() {
     </>
   );
 }
-function LogSession({ id }: Dialog) {
+function LogSession({ id, item }: Dialog) {
   const { db, day, today, change, close, notify, c } = useApp();
   const date = day > today ? today : day;
   const options = agenda(db, date).filter((t) => t.goal && (!t.done || t.id === id));
-  const [taskId, choose] = useState(id ?? options.find((t) => !t.done)?.id ?? 'other');
+  const [taskId, choose] = useState(
+    id ?? (item ? 'other' : (options.find((t) => !t.done)?.id ?? 'other')),
+  );
   const task = db.tasks.find((t) => t.id === taskId);
-  const [title, setTitle] = useState('');
-  const [goal, setGoal] = useState(db.goals[0]?.id ?? '');
+  const step = db.steps.find((s) => s.id === item);
+  const [title, setTitle] = useState(step?.text ?? '');
+  const goals = currentGoals(db);
+  const [goal, setGoal] = useState(
+    (step && linkedGoal(db, db.plans.find((p) => p.id === step.plan))) ||
+      (item ? '' : (goals[0]?.id ?? '')),
+  );
+  // This week's open roadmap items, so a session (from StudyOS or elsewhere) can count toward one.
+  const weekly = weekItems(db, periodOfDay('week', date)).filter(
+    (x) => !x.step.done || x.step.id === item,
+  );
+  const [itemId, setItem] = useState(item ?? '');
+  const linked = task?.item ?? itemId;
   const [minutes, setMinutes] = useState(String(task?.minutes ?? 25));
   const [distracted, setDistracted] = useState('');
   const [idle, setIdle] = useState('');
@@ -477,7 +523,9 @@ function LogSession({ id }: Dialog) {
   const optional = (value: string) => (value.trim() === '' ? undefined : Number(value));
   function save(done: boolean) {
     if (!whole(minutes, 1, 720)) return warn('Enter the minutes you studied, from 1 to 720.');
-    if (!task && (!title.trim() || !goal)) return warn('Name the activity and choose its SPARK goal.');
+    if (!task && !title.trim()) return warn('Name what you studied.');
+    if (!task && !goal && !linked)
+      return warn('Choose its SPARK goal or the roadmap item it worked on.');
     for (const value of [distracted, idle])
       if (value.trim() && !whole(value, 0, 720))
         return warn('Use whole minutes for distraction and idle time.');
@@ -497,6 +545,7 @@ function LogSession({ id }: Dialog) {
         method,
         question,
         done: done && !!task,
+        item: linked || undefined,
       }),
     );
     close();
@@ -540,16 +589,27 @@ function LogSession({ id }: Dialog) {
             onChangeText={setTitle}
             placeholder="Python lists practice"
           />
-          {db.goals.length ? (
+          {goals.length ? (
             <Choices
-              options={db.goals.map((g) => g.name)}
-              value={db.goals.find((g) => g.id === goal)?.name ?? ''}
-              onPick={(name) => setGoal(db.goals.find((g) => g.name === name)?.id ?? '')}
+              options={[...goals.map((g) => g.name), 'No goal']}
+              value={goals.find((g) => g.id === goal)?.name ?? 'No goal'}
+              onPick={(name) => setGoal(goals.find((g) => g.name === name)?.id ?? '')}
             />
           ) : (
-            <Warning text="Create a SPARK goal first to log goal work." />
+            !linked && <Warning text="Create a SPARK goal, or pick a roadmap item below." />
           )}
         </>
+      )}
+      {!task?.item && weekly.length > 0 && (
+        <Col gap={7}>
+          <Txt w={2}>Roadmap item · optional</Txt>
+          <Choices
+            options={['None', ...weekly.map((x) => x.step.text)]}
+            value={weekly.find((x) => x.step.id === itemId)?.step.text ?? 'None'}
+            onPick={(text) => setItem(weekly.find((x) => x.step.text === text)?.step.id ?? '')}
+          />
+          <SmallText>Counts as study time on that item; it does not tick it.</SmallText>
+        </Col>
       )}
       <Field
         label="Minutes studied"
@@ -686,6 +746,16 @@ function Settings() {
           notify('Routine saved');
         }}
       />
+      <Line />
+      <Heading title="Habit history and chapters" />
+      <SmallText>
+        Import daily values from a CSV (for example a spreadsheet you kept before SPARK), or close a
+        chapter such as a semester and carry the goals and habits you want forward.
+      </SmallText>
+      <Row gap={8} style={{ flexWrap: 'wrap' }}>
+        <Btn tone="line" title="Import habit history" onPress={() => open({ kind: 'import' })} />
+        <Btn tone="line" title="Chapters and journey" onPress={() => open({ kind: 'journey' })} />
+      </Row>
       <Line />
       {!link && (
         <>
@@ -844,7 +914,7 @@ function TaskForm({ id, goal, day: preset, time, minutes, copy, title }: Dialog)
         time: time ?? source?.time ?? 720,
         day: preset ?? day,
         minutes: minutes ?? source?.minutes ?? 25,
-        goal: source?.goal ?? goal ?? db.goals[0]?.id ?? '',
+        goal: source?.goal ?? goal ?? currentGoals(db)[0]?.id ?? '',
         tint: source?.tint,
         done: false,
         fixed: false,
@@ -912,11 +982,13 @@ function TaskForm({ id, goal, day: preset, time, minutes, copy, title }: Dialog)
   };
   return (
     <>
-      {db.goals.length ? (
+      {currentGoals(db).length ? (
         <Choices
           value={data.goal ? 'Goal activity' : 'Responsibility'}
           options={['Goal activity', 'Responsibility']}
-          onPick={(v) => fill('goal')(v === 'Goal activity' ? (db.goals[0]?.id ?? '') : '')}
+          onPick={(v) =>
+            fill('goal')(v === 'Goal activity' ? (currentGoals(db)[0]?.id ?? '') : '')
+          }
         />
       ) : (
         <SmallText>Responsibility · Create a SPARK goal to link future activities.</SmallText>
@@ -930,25 +1002,27 @@ function TaskForm({ id, goal, day: preset, time, minutes, copy, title }: Dialog)
       {!!data.goal && (
         <Col gap={7}>
           <Txt w={2}>Linked SPARK goal</Txt>
-          {db.goals.map((g) => (
-            <Press
-              label={g.name}
-              key={g.id}
-              onPress={() => fill('goal')(g.id)}
-              style={{
-                borderRadius: 10,
-                padding: 11,
-                backgroundColor: data.goal === g.id ? c.mint : c.wash,
-              }}
-            >
-              <Row>
-                <Txt color={data.goal === g.id ? c.accent : c.sub} w={2} style={styles.flex}>
-                  {g.name}
-                </Txt>
-                {g.id === data.goal && <Check size={16} color={c.accent} />}
-              </Row>
-            </Press>
-          ))}
+          {db.goals
+            .filter((g) => isCurrent(db, g) || g.id === data.goal)
+            .map((g) => (
+              <Press
+                label={g.name}
+                key={g.id}
+                onPress={() => fill('goal')(g.id)}
+                style={{
+                  borderRadius: 10,
+                  padding: 11,
+                  backgroundColor: data.goal === g.id ? c.mint : c.wash,
+                }}
+              >
+                <Row>
+                  <Txt color={data.goal === g.id ? c.accent : c.sub} w={2} style={styles.flex}>
+                    {g.name}
+                  </Txt>
+                  {g.id === data.goal && <Check size={16} color={c.accent} />}
+                </Row>
+              </Press>
+            ))}
         </Col>
       )}
       <Field label="Date · YYYY-MM-DD" value={data.day} onChangeText={fill('day')} />
@@ -1173,7 +1247,7 @@ function BusyDay() {
         <Heading title="Protected">
           <Pill>{reserved} min left to reserve</Pill>
         </Heading>
-        {db.habits
+        {currentHabits(db)
           .filter((h) => h.minimum > 0)
           .map((h) => (
             <Row key={h.id}>
@@ -1563,6 +1637,12 @@ function BodyFor(props: Dialog) {
       return <WeekReviewForm {...props} />;
     case 'recap':
       return <RecapForm {...props} />;
+    case 'import':
+      return <ImportForm />;
+    case 'chapter':
+      return <ChapterForm {...props} />;
+    case 'journey':
+      return <JourneyView />;
   }
 }
 export default function Dialogs() {

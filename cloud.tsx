@@ -366,7 +366,7 @@ export function Gate({ component: Component }: { component: React.ComponentType<
       load()
         .then((stored) => {
           const value = upgrade(stored) as Workspace | undefined;
-          if (value && value.version !== 3) throw new Error('Workspace version');
+          if (value && value.version !== 4) throw new Error('Workspace version');
           if (alive)
             ready({
               scope: '',

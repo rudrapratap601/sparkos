@@ -26,7 +26,8 @@ import {
   yearRecap,
   type WeekItem,
 } from './roadmap';
-import { zoomTo } from './roadmap-store';
+import { undoable, zoomTo } from './roadmap-store';
+import { Draggable, dropZone, useDrag } from './drag';
 import { Dot, MiniBar, PaceBadge, percent, type Value } from './roadmap-parts';
 import { Btn, Caption, Card, Col, IconBtn, Press, Row, Txt, styles, useApp } from './ui';
 
@@ -368,8 +369,11 @@ export function MonthView({
                 const list = items.filter((x) => x.step.day === day);
                 const finished = list.filter((x) => x.step.done).length;
                 return (
-                  <View
+                  <Press
                     key={day}
+                    label={`Open day ${weekday(day)} ${Number(day.slice(8))}`}
+                    onPress={() => zoomTo('Day', day)}
+                    hover={c.hover}
                     style={{
                       flex: 1,
                       alignItems: 'center',
@@ -384,7 +388,7 @@ export function MonthView({
                     <Txt size={12} w={3} color={list.length ? c.ink : c.faint}>
                       {list.length ? `${finished}/${list.length}` : '·'}
                     </Txt>
-                  </View>
+                  </Press>
                 );
               })}
             </Row>
@@ -431,7 +435,15 @@ function DayChips({ item, week }: { item: WeekItem; week: string }) {
   );
 }
 
-function ItemCard({ item, compact }: { item: WeekItem; compact?: boolean }) {
+function ItemCard({
+  item,
+  compact,
+  draggable,
+}: {
+  item: WeekItem;
+  compact?: boolean;
+  draggable?: boolean;
+}) {
   const { c, db, change, open } = useApp();
   const category = db.categories.find((k) => k.id === item.plan.category);
   const tint = tintOf(category?.tint, c.night);
@@ -441,7 +453,27 @@ function ItemCard({ item, compact }: { item: WeekItem; compact?: boolean }) {
       ...s,
       steps: s.steps.map((x) => (x.id === item.step.id ? { ...x, done: !x.done } : x)),
     }));
-  return (
+  // Dropped on a day column (or the "not on a day yet" tray) in the Week view.
+  const moveTo = (zone: string) => {
+    if (!zone.startsWith('day:')) return;
+    const day = zone === 'day:none' ? undefined : zone.slice(4);
+    if (day === item.step.day) return;
+    undoable(
+      db,
+      change,
+      `Moved “${item.step.text}” to ${day ? `${weekday(day)} ${Number(day.slice(8))}` : 'no day'}`,
+      'move',
+      (s) => ({
+        ...s,
+        steps: s.steps.map((x) => {
+          if (x.id !== item.step.id) return x;
+          const { day: _old, ...rest } = x;
+          return day ? { ...rest, day } : rest;
+        }),
+      }),
+    );
+  };
+  const card = (
     <Row
       gap={8}
       style={{
@@ -500,6 +532,13 @@ function ItemCard({ item, compact }: { item: WeekItem; compact?: boolean }) {
       </Press>
     </Row>
   );
+  return draggable ? (
+    <Draggable id={item.step.id} label={item.step.text} onDrop={moveTo}>
+      {card}
+    </Draggable>
+  ) : (
+    card
+  );
 }
 
 export function WeekView({
@@ -512,18 +551,21 @@ export function WeekView({
   value: Value;
 }) {
   const { c, db, open, today, split } = useApp();
+  const drag = useDrag();
   const days = weekDays(period);
   const items = weekItems(db, period).filter((x) =>
     categories.some((k) => k.id === x.plan.category),
   );
   const loose = items.filter((x) => !x.step.day || !days.includes(x.step.day));
+  const dragging = !!drag.id && items.some((x) => x.step.id === drag.id);
+  const over = (zone: string) => dragging && drag.over === zone;
   return (
     <Col gap={16}>
       <PlansStrip level="week" period={period} categories={categories} value={value} />
       <Row gap={10} style={{ flexWrap: 'wrap' }}>
         <Txt size={13} color={c.sub} style={styles.flex}>
           {items.length
-            ? `${items.filter((x) => x.step.done).length} of ${items.length} items done · tap an item to give it a day or a calendar slot`
+            ? `${items.filter((x) => x.step.done).length} of ${items.length} items done · ${split ? 'drag an item to another day, or ' : ''}tap it to give it a day or a calendar slot`
             : 'Add checklist items to the week plans above, then give each a day.'}
         </Txt>
         <Btn
@@ -535,59 +577,177 @@ export function WeekView({
         />
       </Row>
       {loose.length > 0 && (
-        <Card gap={10}>
-          <Caption>Not on a day yet</Caption>
-          {loose.map((item) => (
-            <View
-              key={item.step.id}
-              style={{
-                flexDirection: split ? 'row' : 'column',
-                gap: 8,
-                alignItems: split ? 'center' : 'stretch',
-              }}
-            >
-              <View style={{ flex: 1 }}>
-                <ItemCard item={item} compact />
+        <View {...dropZone('day:none')}>
+          <Card gap={10} style={over('day:none') ? { borderColor: c.accent } : undefined}>
+            <Caption>Not on a day yet</Caption>
+            {loose.map((item) => (
+              <View
+                key={item.step.id}
+                style={{
+                  flexDirection: split ? 'row' : 'column',
+                  gap: 8,
+                  alignItems: split ? 'center' : 'stretch',
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <ItemCard item={item} compact draggable={split} />
+                </View>
+                <DayChips item={item} week={period} />
               </View>
-              <DayChips item={item} week={period} />
-            </View>
-          ))}
-        </Card>
+            ))}
+          </Card>
+        </View>
       )}
       <View style={{ flexDirection: split ? 'row' : 'column', gap: 10, alignItems: 'stretch' }}>
         {days.map((day) => {
           const list = items.filter((x) => x.step.day === day);
           const isToday = day === today;
           return (
-            <Card
-              key={day}
-              gap={8}
-              flex={split ? 1 : undefined}
-              style={{
-                padding: 12,
-                minHeight: split ? 220 : undefined,
-                borderColor: isToday ? c.rust : undefined,
-              }}
-            >
-              <Row gap={6}>
-                <Txt size={13} w={3} color={isToday ? c.rust : c.ink}>
-                  {weekday(day)}
-                </Txt>
-                <Txt size={13} color={c.sub}>
-                  {Number(day.slice(8))}
-                </Txt>
-              </Row>
-              {list.map((item) => (
-                <ItemCard key={item.step.id} item={item} compact />
-              ))}
-              {!list.length && (
-                <Txt size={12} color={c.faint}>
-                  —
-                </Txt>
-              )}
-            </Card>
+            <View key={day} {...dropZone(`day:${day}`)} style={{ flex: split ? 1 : undefined }}>
+              <Card
+                gap={8}
+                flex={split ? 1 : undefined}
+                style={{
+                  padding: 12,
+                  minHeight: split ? 220 : undefined,
+                  borderColor: over(`day:${day}`) ? c.accent : isToday ? c.rust : undefined,
+                  backgroundColor: over(`day:${day}`) ? c.mint : undefined,
+                }}
+              >
+                <Press
+                  label={`Open day ${weekday(day)} ${Number(day.slice(8))}`}
+                  onPress={() => zoomTo('Day', day)}
+                  hover={c.hover}
+                  style={{ borderRadius: 7, alignSelf: 'flex-start', paddingRight: 6 }}
+                >
+                  <Row gap={6}>
+                    <Txt size={13} w={3} color={isToday ? c.rust : c.ink}>
+                      {weekday(day)}
+                    </Txt>
+                    <Txt size={13} color={c.sub}>
+                      {Number(day.slice(8))}
+                    </Txt>
+                    <ChevronRight size={13} color={c.faint} />
+                  </Row>
+                </Press>
+                {list.map((item) => (
+                  <ItemCard key={item.step.id} item={item} compact draggable={split} />
+                ))}
+                {!list.length && (
+                  <Txt size={12} color={c.faint}>
+                    —
+                  </Txt>
+                )}
+              </Card>
+            </View>
           );
         })}
+      </View>
+      {dragging && !loose.length && (
+        <View {...dropZone('day:none')}>
+          <Card gap={6} style={over('day:none') ? { borderColor: c.accent } : undefined}>
+            <Caption>Not on a day yet</Caption>
+            <Txt size={12} color={c.faint}>
+              Drop here to take the item off its day.
+            </Txt>
+          </Card>
+        </View>
+      )}
+    </Col>
+  );
+}
+
+// One day up close: its roadmap items across categories, the calendar blocks planned for it,
+// and this week's items without a day, ready to pull in.
+export function DayView({ day, categories }: { day: string; categories: Category[] }) {
+  const { c, db, change, split, mobile, setDay, navigate } = useApp();
+  const week = periodOfDay('week', day);
+  const items = weekItems(db, week).filter((x) => categories.some((k) => k.id === x.plan.category));
+  const mine = items.filter((x) => x.step.day === day);
+  const loose = items.filter((x) => !x.step.day && !x.step.done);
+  const blocks = db.tasks.filter((t) => t.day === day).sort((a, b) => a.time - b.time);
+  const label = `${weekday(day)} ${Number(day.slice(8))}`;
+  const pullIn = (id: string) =>
+    change((s) => ({ ...s, steps: s.steps.map((x) => (x.id === id ? { ...x, day } : x)) }));
+  const column = split ? undefined : { alignSelf: 'stretch' as const };
+  return (
+    <Col gap={16}>
+      <Row gap={10} style={{ flexWrap: 'wrap' }}>
+        <Txt size={13} color={c.sub} style={styles.flex}>
+          {mine.filter((x) => x.step.done).length} of {mine.length} roadmap item
+          {mine.length === 1 ? '' : 's'} done · {blocks.length} calendar block
+          {blocks.length === 1 ? '' : 's'}
+        </Txt>
+        <Btn small tone="line" title="Back to the week" onPress={() => zoomTo('Week', week)} />
+      </Row>
+      <View style={{ flexDirection: split ? 'row' : 'column', gap: 16, alignItems: 'flex-start' }}>
+        <Card flex={split ? 1 : undefined} gap={10} style={column}>
+          <Caption>Roadmap items</Caption>
+          {mine.map((item) => (
+            <ItemCard key={item.step.id} item={item} compact />
+          ))}
+          {!mine.length && (
+            <Txt size={13} color={c.faint}>
+              Nothing from your roadmap on {label} yet.
+            </Txt>
+          )}
+          {loose.length > 0 && (
+            <Col gap={8} style={{ marginTop: 6 }}>
+              <Caption>Not on a day yet · pull in</Caption>
+              {loose.map((item) => (
+                <Row key={item.step.id} gap={8}>
+                  <View style={{ flex: 1 }}>
+                    <ItemCard item={item} compact />
+                  </View>
+                  <Btn
+                    small
+                    tone="soft"
+                    icon={Plus}
+                    title={label}
+                    label={`Put ${item.step.text} on ${label}`}
+                    onPress={() => pullIn(item.step.id)}
+                  />
+                </Row>
+              ))}
+            </Col>
+          )}
+        </Card>
+        <Card flex={split ? 1 : undefined} gap={10} style={column}>
+          <Caption>Calendar</Caption>
+          {blocks.map((t) => (
+            <Row key={t.id} gap={10}>
+              <Txt size={12} w={3} color={c.sub} style={{ width: mobile ? 70 : 132 }}>
+                {mobile ? clock(t.time) : `${clock(t.time)} – ${clock(t.time + t.minutes)}`}
+              </Txt>
+              <Txt
+                size={14}
+                w={2}
+                lines={2}
+                color={t.done ? c.sub : c.ink}
+                style={[styles.flex, t.done ? { textDecorationLine: 'line-through' } : null]}
+              >
+                {t.title}
+              </Txt>
+              {t.item && <CalendarClock size={13} color={c.faint} />}
+              {t.done && <Check size={14} color={c.accent} />}
+            </Row>
+          ))}
+          {!blocks.length && (
+            <Txt size={13} color={c.faint}>
+              No calendar blocks on {label}.
+            </Txt>
+          )}
+          <Btn
+            small
+            tone="line"
+            title="Open in Plan"
+            label={`Open ${label} in Plan`}
+            onPress={() => {
+              setDay(day);
+              navigate('Plan');
+            }}
+          />
+        </Card>
       </View>
     </Col>
   );

@@ -682,3 +682,195 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
     },
   );
 }
+
+if (process.env.SPARK_BROWSER_TEST === '1') {
+  const { chromium } = await import('playwright-core');
+  const start = async (browser, day = '2027-03-10T10:00:00') => {
+    const page = await (
+      await browser.newContext({ viewport: { width: 1440, height: 950 } })
+    ).newPage();
+    page.setDefaultTimeout(6000);
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.clock.setFixedTime(new Date(day));
+    await page.goto('http://127.0.0.1:4381/');
+    return {
+      page,
+      errors,
+      click: (name) => press(page, name),
+      button: (name) => page.getByRole('button', { name, exact: true }).first(),
+      words: (text) => page.getByText(text, { exact: true }).first().waitFor(),
+    };
+  };
+
+  test(
+    'habit history: paste a CSV, decide on h.mm values, import, then undo the import',
+    { timeout: 60000 },
+    async () => {
+      const browser = await chromium.launch({ channel: 'chrome', headless: true });
+      try {
+        const { page, errors, click, button, words } = await start(browser);
+        await click('Track');
+        await click('Import habit history from a CSV');
+        await click('Paste CSV text');
+        await page
+          .getByLabel('CSV text', { exact: true })
+          .fill(
+            'Date,Naam jaap (repetitions),Study (hours)\n2027-03-01,2121,3.45\n2027-03-02,NO,2\n2027-03-03,UNKNOWN,4.5\n',
+          );
+        await click('Preview pasted text');
+        await words('3 days · Mar 1, 2027 – Mar 3, 2027');
+        await page.getByText(/^1 values like 3\.45 could mean 3h 27m/).first().waitFor();
+        await button('Import 4 values').waitFor();
+        await click('Hours.minutes');
+        await click('Import 5 values');
+        await words('Imported 5 values. They are in Track and Journey now.');
+        await click('Close');
+        await button('Log Naam jaap').waitFor();
+        await button('Log Study').waitFor();
+        await click('Import habit history from a CSV');
+        await click('Undo this import');
+        await click('Confirm undo import');
+        await click('Close');
+        assert.equal(await button('Log Naam jaap').count(), 0, 'the imported habits are gone');
+        assert.deepEqual(errors, []);
+      } finally {
+        await browser.close();
+      }
+    },
+  );
+
+  test(
+    'chapters: close a semester, its goal leaves the Goals tab, then reopen it',
+    { timeout: 60000 },
+    async () => {
+      const browser = await chromium.launch({ channel: 'chrome', headless: true });
+      try {
+        const { page, errors, click, button, words } = await start(browser);
+        await click('Goals');
+        await button('Add action for Master Python fundamentals').waitFor();
+        await click('Review');
+        await click('Open journey');
+        await click('Close chapter Semester 4');
+        assert.equal(
+          await page.getByLabel('Next chapter', { exact: true }).first().inputValue(),
+          'Semester 5',
+        );
+        await click('Close chapter');
+        await click('Goals');
+        await words('1 goal archived with closed chapters · see Journey');
+        assert.equal(await button('Add action for Master Python fundamentals').count(), 0);
+        await button('Add action for Build a portfolio site').waitFor();
+        await click('Show archived goals');
+        await words('Semester 5');
+        await click('Reopen chapter');
+        await click('Close');
+        await button('Add action for Master Python fundamentals').waitFor();
+        assert.deepEqual(errors, []);
+      } finally {
+        await browser.close();
+      }
+    },
+  );
+
+  test(
+    'roadmap editing: day view, drag an item, rename in the outline, duplicate and move with undo',
+    { timeout: 90000 },
+    async () => {
+      const browser = await chromium.launch({ channel: 'chrome', headless: true });
+      try {
+        const { page, errors, click, button, words } = await start(browser);
+        await click('Roadmap');
+        await click('Week view');
+        // Day view: this day's items and calendar, and items without a day to pull in.
+        await click('Open day Wed 10');
+        await words('1 of 2 roadmap items done · 5 calendar blocks');
+        await click('Put API tests on Wed 10');
+        await words('1 of 3 roadmap items done · 5 calendar blocks');
+        await click('Back to the week');
+        // Drag JWT sign-in from Wednesday to Friday with the mouse.
+        const card = await button('Edit item JWT sign-in').boundingBox();
+        const friday = await button('Open day Fri 12').boundingBox();
+        await page.mouse.move(card.x + 20, card.y + card.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(card.x + 34, card.y + card.height / 2 + 4, { steps: 3 });
+        await page.mouse.move(friday.x + 20, friday.y + 60, { steps: 12 });
+        await page.mouse.up();
+        await words('Moved “JWT sign-in” to Fri 12');
+        assert.equal(await page.getByText('Checklist item', { exact: true }).count(), 0);
+        await click('Open day Fri 12');
+        await button('Edit item JWT sign-in').waitFor();
+        await click('Back to the week');
+        await click('Undo move');
+        await click('Open day Wed 10');
+        await button('Edit item JWT sign-in').waitFor();
+        // Outline: rename a plan in place.
+        await click('Outline view');
+        await click('Rename Strong at backend');
+        await page.getByLabel('New title for Strong at backend', { exact: true }).fill('Backend mastery');
+        await page.keyboard.press('Enter');
+        await button('Open plan Backend mastery').waitFor();
+        // Duplicate with its weeks, then undo.
+        await click('Open plan Backend mastery');
+        await click('Duplicate Backend mastery');
+        await button('Open plan Backend mastery (copy)').waitFor();
+        await click('Undo duplicate');
+        await page.waitForTimeout(300);
+        assert.equal(await button('Open plan Backend mastery (copy)').count(), 0);
+        // Move the month with its weeks to April, then undo.
+        await click('Open plan Backend mastery');
+        await click('April 2027');
+        await words('Saving moves its 2 sub-plans along, each to the same place in April 2027.');
+        await click('Save plan');
+        await words('Moved “Backend mastery” to April 2027 with 2 sub-plans');
+        await click('Undo move');
+        await click('Month view');
+        await button('Open plan Backend mastery').waitFor();
+        assert.deepEqual(errors, []);
+      } finally {
+        await browser.close();
+      }
+    },
+  );
+}
+
+if (process.env.SPARK_BROWSER_TEST === '1') {
+  const { chromium } = await import('playwright-core');
+  test('roadmap timeline: drag a week and a month (with its weeks), then undo', { timeout: 60000 }, async () => {
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    try {
+      const page = await (await browser.newContext({ viewport: { width: 1440, height: 950 } })).newPage();
+      page.setDefaultTimeout(6000);
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      await page.clock.setFixedTime(new Date('2027-03-10T10:00:00'));
+      await page.goto('http://127.0.0.1:4381/');
+      const button = (name) => page.getByRole('button', { name, exact: true }).first();
+      const drag = async (from, to) => {
+        const a = await from.boundingBox();
+        const b = await to.boundingBox();
+        await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(a.x + a.width / 2 + 8, a.y + a.height / 2, { steps: 3 });
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 10 });
+        await page.mouse.up();
+      };
+      await press(page, 'Roadmap');
+      await drag(
+        page.getByRole('button', { name: /^W10 · Mar 8–14 · REST APIs with Express/ }).first(),
+        button('Add week plan for W12 · Mar 22–28 in Engineering'),
+      );
+      await page.getByText('Moved “REST APIs with Express” to W12 · Mar 22–28', { exact: true }).first().waitFor();
+      await page.getByRole('button', { name: /^W12 · Mar 22–28 · REST APIs with Express/ }).first().waitFor();
+      await press(page, 'Undo move');
+      await page.getByRole('button', { name: /^W10 · Mar 8–14 · REST APIs with Express/ }).first().waitFor();
+      await drag(button('Open plan Strong at backend'), button('Add month plan for May 2027 in Engineering'));
+      await page.getByText('Moved “Strong at backend” to May 2027 with 2 sub-plans', { exact: true }).first().waitFor();
+      await press(page, 'Undo move');
+      await page.getByRole('button', { name: /^W10 · Mar 8–14 · REST APIs with Express/ }).first().waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+}

@@ -1,8 +1,34 @@
 // Small building blocks shared by the Roadmap tab, its zoomed views, dialogs and the Today card.
 import React, { useState } from 'react';
 import { TextInput, View } from 'react-native';
-import { CalendarClock, Check, Plus } from 'lucide-react-native';
-import { key, localDate, type Category, type RoadmapPlan } from './model';
+import {
+  BookOpen,
+  Brain,
+  Briefcase,
+  CalendarClock,
+  Check,
+  Code2,
+  Dumbbell,
+  GraduationCap,
+  HeartPulse,
+  Leaf,
+  Music,
+  Plus,
+  Star,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react-native';
+import {
+  currentHabits,
+  key,
+  localDate,
+  markFor,
+  shift,
+  type Category,
+  type CategoryIcon,
+  type RoadmapPlan,
+} from './model';
 import { paceOf, stepsOf, tintOf, type PaceState } from './roadmap';
 import { Btn, Col, IconBtn, Press, Row, Txt, styles, useApp } from './ui';
 
@@ -18,17 +44,43 @@ export const paceText: Record<PaceState, string> = {
   dropped: 'Dropped',
 };
 
+export const CATEGORY_ICONS: Record<CategoryIcon, LucideIcon> = {
+  Code: Code2,
+  Cap: GraduationCap,
+  Heart: HeartPulse,
+  Brain,
+  Briefcase,
+  Dumbbell,
+  Book: BookOpen,
+  Wallet,
+  Music,
+  Leaf,
+  Users,
+  Star,
+};
+
+// A category's colour dot, or its icon in the category colour when it has one.
 export function Dot({ category, size = 9 }: { category?: Category; size?: number }) {
   const { c } = useApp();
+  const color = tintOf(category?.tint, c.night).edge;
+  const Icon = category?.icon ? CATEGORY_ICONS[category.icon] : null;
+  if (Icon) return <Icon size={Math.max(13, size + 5)} color={color} strokeWidth={2.2} />;
+  return <View style={{ width: size, height: size, borderRadius: size, backgroundColor: color }} />;
+}
+
+// The habits linked to a category, with how many of the last seven days met their target.
+// Habits never change plan percentages; this sits beside them as consistency.
+export function HabitBadges({ category }: { category: Category }) {
+  const { db, c, today } = useApp();
+  const habits = currentHabits(db).filter((h) => h.category === category.id);
+  if (!habits.length) return null;
+  const days = Array.from({ length: 7 }, (_, i) => shift(today, i - 6));
   return (
-    <View
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size,
-        backgroundColor: tintOf(category?.tint, c.night).edge,
-      }}
-    />
+    <Txt size={11} color={c.sub} lines={2}>
+      {habits
+        .map((h) => `${h.name} ${days.filter((d) => markFor(db, h, d).met).length}/7`)
+        .join(' · ')}
+    </Txt>
   );
 }
 
@@ -60,7 +112,7 @@ export function MiniBar({
 }: {
   value: number;
   color: string;
-  width?: number;
+  width?: number | '100%';
 }) {
   const { c } = useApp();
   return (

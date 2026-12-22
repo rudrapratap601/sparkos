@@ -1,6 +1,6 @@
 // The Roadmap tab: plan a year top-down (year → quarter → month → week) and track it bottom-up.
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, type LayoutChangeEvent } from 'react-native';
+import { TextInput, View, type LayoutChangeEvent } from 'react-native';
 import {
   ChartColumn,
   Check,
@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ListTree,
   LocateFixed,
+  Pencil,
   Plus,
   Tags,
   Undo2,
@@ -17,6 +18,8 @@ import {
   isoWeek,
   key,
   localDate,
+  prettyDay,
+  shift,
   type Category,
   type RoadmapLevel,
   type RoadmapPlan,
@@ -31,8 +34,10 @@ import {
   periodLabel,
   periodOfDay,
   periodRange,
+  applyUndo,
+  descendants,
+  moveTree,
   progressOf,
-  restoreRemoved,
   shiftPeriod,
   sortPlans,
   stepsOf,
@@ -42,17 +47,28 @@ import {
   SHORT_MONTHS,
 } from './roadmap';
 import {
-  lastRemoval,
+  lastChange,
   shownYear,
-  useLastRemoval,
+  undoable,
+  useLastChange,
   useShownYear,
   useZoom,
   zoom,
   zoomTo,
   type Zoom,
 } from './roadmap-store';
-import { MonthView, QuarterView, WeekView } from './roadmap-zoom';
-import { Checklist, Dot, MiniBar, PaceBadge, PlanLine, percent, type Value } from './roadmap-parts';
+import { DayView, MonthView, QuarterView, WeekView } from './roadmap-zoom';
+import { Draggable, useDrag } from './drag';
+import {
+  Checklist,
+  Dot,
+  HabitBadges,
+  MiniBar,
+  PaceBadge,
+  PlanLine,
+  percent,
+  type Value,
+} from './roadmap-parts';
 import { Btn, Caption, Card, Col, Display, IconBtn, Press, Row, Txt, styles, useApp } from './ui';
 
 function useCategories() {
@@ -66,7 +82,11 @@ function useCategories() {
 export default function Roadmap() {
   const { db, c, today, mobile, open } = useApp();
   const chosen = useShownYear();
-  const { view, period: zoomed } = useZoom();
+  const { view: zoomView, period: zoomed } = useZoom();
+  // Day is a close-up of Week: the switch shows Week, the header steps day by day.
+  const dayMode = zoomView === 'Day';
+  const day = dayMode && zoomed && /^\d{4}-\d\d-\d\d$/.test(zoomed) ? zoomed : today;
+  const view: Zoom = dayMode ? 'Week' : zoomView;
   const year = chosen ?? defaultYear(db, today);
   const [focus, setFocus] = useState('all');
   const categories = useCategories();
@@ -77,8 +97,9 @@ export default function Roadmap() {
     view === 'Quarter' ? 'quarter' : view === 'Month' ? 'month' : view === 'Week' ? 'week' : 'year';
   // The focused period: the one chosen, else the one holding today, else the first of the year.
   const around = periodOfDay(level, today);
-  const period =
-    level === 'year'
+  const period = dayMode
+    ? periodOfDay('week', day)
+    : level === 'year'
       ? `${year}`
       : zoomed && parsePeriod(zoomed)?.level === level
         ? zoomed
@@ -86,12 +107,26 @@ export default function Roadmap() {
           ? around
           : periodKey(level, year, 1);
   const step = (delta: number) =>
-    level === 'year' ? shownYear.set(year + delta) : zoomTo(view, shiftPeriod(period, delta));
-  const onToday = period === (level === 'year' ? today.slice(0, 4) : around);
+    dayMode
+      ? zoomTo('Day', shift(day, delta))
+      : level === 'year'
+        ? shownYear.set(year + delta)
+        : zoomTo(view, shiftPeriod(period, delta));
+  const onToday = dayMode
+    ? day === today
+    : period === (level === 'year' ? today.slice(0, 4) : around);
   // Phones leave out the current year on week and quarter labels so the label stays whole.
   const periodYear = parsePeriod(period)!.year;
-  const title =
-    level === 'year'
+  const title = dayMode
+    ? prettyDay(day, {
+        weekday: mobile ? 'short' : 'long',
+        day: 'numeric',
+        month: mobile ? 'short' : 'long',
+        ...(mobile && Number(day.slice(0, 4)) === Number(today.slice(0, 4))
+          ? {}
+          : { year: 'numeric' }),
+      })
+    : level === 'year'
       ? `${year}`
       : level === 'month' || (mobile && periodYear === Number(today.slice(0, 4)))
         ? periodLabel(period, 'long')
@@ -104,15 +139,26 @@ export default function Roadmap() {
     return here.length ? here.reduce((n, p) => n + value(p), 0) / here.length : null;
   };
   const goToToday = () =>
-    level === 'year' ? shownYear.set(Number(today.slice(0, 4))) : zoomTo(view, around);
+    dayMode
+      ? zoomTo('Day', today)
+      : level === 'year'
+        ? shownYear.set(Number(today.slice(0, 4)))
+        : zoomTo(view, around);
+  const unit = dayMode ? 'day' : level;
   const switcher = (
-    <Segmented value={view} onPick={(next) => zoom.set({ view: next, period: null })} />
+    <Segmented
+      value={view}
+      onPick={(next) =>
+        // From a day, Week returns to that day's week.
+        zoom.set({ view: next, period: dayMode && next === 'Week' ? period : null })
+      }
+    />
   );
   const stepper = (
     <Row gap={2} style={{ flexShrink: 1 }}>
       <IconBtn
         icon={ChevronLeft}
-        label={`Previous ${level}`}
+        label={`Previous ${unit}`}
         size={18}
         box={34}
         onPress={() => step(-1)}
@@ -133,7 +179,7 @@ export default function Roadmap() {
       )}
       <IconBtn
         icon={ChevronRight}
-        label={`Next ${level}`}
+        label={`Next ${unit}`}
         size={18}
         box={34}
         onPress={() => step(1)}
@@ -151,7 +197,7 @@ export default function Roadmap() {
             {!onToday && (
               <IconBtn
                 icon={LocateFixed}
-                label={`This ${level}`}
+                label={dayMode ? 'Today' : `This ${level}`}
                 size={17}
                 box={36}
                 onPress={goToToday}
@@ -179,7 +225,14 @@ export default function Roadmap() {
       ) : (
         <Row gap={10} style={{ flexWrap: 'wrap' }}>
           {stepper}
-          {!onToday && <Btn small tone="line" title={`This ${level}`} onPress={goToToday} />}
+          {!onToday && (
+            <Btn
+              small
+              tone="line"
+              title={dayMode ? 'Today' : `This ${level}`}
+              onPress={goToToday}
+            />
+          )}
           <View style={{ flex: 1 }} />
           {switcher}
           {level === 'year' && (
@@ -212,6 +265,8 @@ export default function Roadmap() {
         <QuarterView period={period} categories={shown} value={value} />
       ) : view === 'Month' ? (
         <MonthView period={period} categories={shown} value={value} />
+      ) : dayMode ? (
+        <DayView day={day} categories={shown} />
       ) : view === 'Week' ? (
         <WeekView period={period} categories={shown} value={value} />
       ) : !inYear.length ? (
@@ -401,30 +456,30 @@ function CategoryChips({
 
 function UndoBar() {
   const { c, change } = useApp();
-  const removal = useLastRemoval();
+  const last = useLastChange();
   useEffect(() => {
-    if (!removal) return;
+    if (!last) return;
     const timer = setTimeout(
-      () => lastRemoval.set(null),
-      Math.max(0, 12000 - (Date.now() - removal.at)),
+      () => lastChange.set(null),
+      Math.max(0, 15000 - (Date.now() - last.at)),
     );
     return () => clearTimeout(timer);
-  }, [removal]);
-  if (!removal) return null;
+  }, [last]);
+  if (!last) return null;
   return (
     <Row style={{ padding: 12, borderRadius: 12, backgroundColor: c.peach }}>
       <Txt color={c.amber} w={2} style={styles.flex}>
-        {removal.label}
+        {last.label}
       </Txt>
       <Btn
         small
         tone="text"
         icon={Undo2}
         title="Undo"
-        label="Undo delete"
+        label={`Undo ${last.action}`}
         onPress={() => {
-          change((s) => restoreRemoved(s, removal.removed));
-          lastRemoval.set(null);
+          change((s) => applyUndo(s, last.undo));
+          lastChange.set(null);
         }}
       />
     </Row>
@@ -603,11 +658,28 @@ function Lane({
   quarters: Array<Span & { quarter: number }>;
   todayIndex: number;
 }) {
-  const { c, db, open, today } = useApp();
+  const { c, db, open, today, change } = useApp();
   const tint = tintOf(category.tint, c.night);
+  const drag = useDrag();
   const mine = db.plans.filter(
     (p) => p.category === category.id && parsePeriod(p.period)?.year === year,
   );
+  // Drag a quarter, month or week plan to another slot of its level in this lane.
+  const zone = (level: RoadmapLevel, period: string) => `${level}:${period}:${category.id}`;
+  const moveTo = (plan: RoadmapPlan) => (target: string) => {
+    const [level, period, lane] = target.split(':');
+    if (level !== plan.level || lane !== category.id || period === plan.period) return;
+    const moved = descendants(db, plan.id).length;
+    undoable(
+      db,
+      change,
+      `Moved “${plan.title}” to ${periodLabel(period, 'long')}${moved ? ` with ${moved} sub-plan${moved === 1 ? '' : 's'}` : ''}`,
+      'move',
+      (s) => moveTree(s, plan.id, period),
+    );
+  };
+  const lit = (level: RoadmapLevel, period: string) =>
+    !!drag.id && drag.over === zone(level, period);
   const group = (level: RoadmapLevel) => {
     const map = new Map<string, RoadmapPlan[]>();
     for (const plan of mine.filter((p) => p.level === level).sort(sortPlans))
@@ -651,6 +723,7 @@ function Lane({
             label={`Add ${levelNames[level].toLowerCase()} plan for ${periodLabel(span.key, 'long')} in ${category.name}`}
             onPress={() => add(level, span.key)}
             hover={c.hover}
+            drop={level === 'year' ? undefined : zone(level, span.key)}
             style={{
               position: 'absolute',
               left,
@@ -658,7 +731,13 @@ function Lane({
               top: top[level],
               height: ROW[level],
               borderRadius: 8,
-              backgroundColor: c.night ? 'rgba(255,240,224,0.03)' : 'rgba(120,94,70,0.045)',
+              backgroundColor: lit(level, span.key)
+                ? c.mint
+                : c.night
+                  ? 'rgba(255,240,224,0.03)'
+                  : 'rgba(120,94,70,0.045)',
+              borderWidth: lit(level, span.key) ? 1.5 : 0,
+              borderColor: c.accent,
               alignItems: 'center',
               justifyContent: 'center',
             }}
@@ -668,16 +747,27 @@ function Lane({
             </View>
           </Press>
         );
-      return list.map((plan, i) => (
-        <PlanBar
-          key={plan.id}
-          plan={plan}
-          value={value(plan)}
-          tint={tint}
-          style={{ left, width, top: top[level] + i * (ROW[level] + 4), height: ROW[level] }}
-          lines={level === 'month' ? 2 : 1}
-        />
-      ));
+      return list.map((plan, i) => {
+        const bar = (
+          <PlanBar
+            key={plan.id}
+            plan={plan}
+            value={value(plan)}
+            tint={tint}
+            style={{ left, width, top: top[level] + i * (ROW[level] + 4), height: ROW[level] }}
+            lines={level === 'month' ? 2 : 1}
+            drop={level === 'year' ? undefined : zone(level, span.key)}
+            lit={lit(level, span.key)}
+          />
+        );
+        return level === 'year' ? (
+          bar
+        ) : (
+          <Draggable key={plan.id} id={plan.id} label={plan.title} onDrop={moveTo(plan)}>
+            {bar}
+          </Draggable>
+        );
+      });
     });
   return (
     <View
@@ -698,6 +788,7 @@ function Lane({
             </Txt>
           </Row>
         )}
+        <HabitBadges category={category} />
         <Press
           label={`Add a ${year} plan for ${category.name}`}
           onPress={() => add('year', `${year}`)}
@@ -749,6 +840,7 @@ function Lane({
                 label={`Add week plan for ${periodLabel(w.key, 'long')} in ${category.name}`}
                 onPress={() => add('week', w.key)}
                 hover={c.hover}
+                drop={zone('week', w.key)}
                 style={{
                   position: 'absolute',
                   left,
@@ -756,33 +848,43 @@ function Lane({
                   width: size,
                   height: size,
                   borderRadius: 5,
-                  borderWidth: current ? 2 : 1,
-                  borderColor: current ? c.rust : c.rule,
+                  borderWidth: current || lit('week', w.key) ? 2 : 1,
+                  borderColor: lit('week', w.key) ? c.accent : current ? c.rust : c.rule,
+                  backgroundColor: lit('week', w.key) ? c.mint : undefined,
                 }}
               />
             );
           const fill = list.reduce((n, p) => n + value(p), 0) / list.length;
           return (
-            <Press
+            <Draggable
               key={w.key}
-              label={`${periodLabel(w.key, 'long')} · ${list.map((p) => p.title).join(', ')} · ${percent(fill)}`}
-              onPress={() => open({ kind: 'plan', id: list[0].id })}
-              style={{
-                position: 'absolute',
-                left,
-                top: weekTop,
-                width: size,
-                height: size,
-                borderRadius: 5,
-                borderWidth: current ? 2 : 1,
-                borderColor: current ? c.rust : tint.edge,
-                backgroundColor: tint.paper,
-                overflow: 'hidden',
-                justifyContent: 'flex-end',
-              }}
+              id={list[0].id}
+              label={`${periodLabel(w.key)} · ${list[0].title}`}
+              onDrop={moveTo(list[0])}
             >
-              <View style={{ height: `${Math.round(fill * 100)}%`, backgroundColor: tint.edge }} />
-            </Press>
+              <Press
+                label={`${periodLabel(w.key, 'long')} · ${list.map((p) => p.title).join(', ')} · ${percent(fill)}`}
+                onPress={() => open({ kind: 'plan', id: list[0].id })}
+                drop={zone('week', w.key)}
+                style={{
+                  position: 'absolute',
+                  left,
+                  top: weekTop,
+                  width: size,
+                  height: size,
+                  borderRadius: 5,
+                  borderWidth: current || lit('week', w.key) ? 2 : 1,
+                  borderColor: lit('week', w.key) ? c.accent : current ? c.rust : tint.edge,
+                  backgroundColor: tint.paper,
+                  overflow: 'hidden',
+                  justifyContent: 'flex-end',
+                }}
+              >
+                <View
+                  style={{ height: `${Math.round(fill * 100)}%`, backgroundColor: tint.edge }}
+                />
+              </Press>
+            </Draggable>
           );
         })}
         {todayIndex >= 0 && (
@@ -811,26 +913,31 @@ function PlanBar({
   tint,
   style,
   lines,
+  drop,
+  lit,
 }: {
   plan: RoadmapPlan;
   value: number;
   tint: { paper: string; ink: string; edge: string };
   style: { left: number; width: number; top: number; height: number };
   lines: number;
+  drop?: string;
+  lit?: boolean;
 }) {
-  const { open, today } = useApp();
+  const { open, today, c } = useApp();
   const pace = paceOf(plan, value, today).state;
   const roomy = style.width > 110;
   return (
     <Press
       label={`Open plan ${plan.title}`}
       onPress={() => open({ kind: 'plan', id: plan.id })}
+      drop={drop}
       style={{
         position: 'absolute',
         ...style,
         borderRadius: 8,
-        borderWidth: 1,
-        borderColor: tint.edge,
+        borderWidth: lit ? 2 : 1,
+        borderColor: lit ? c.accent : tint.edge,
         backgroundColor: tint.paper,
         overflow: 'hidden',
         justifyContent: 'center',
@@ -909,6 +1016,7 @@ function Glance({
                 </Txt>
               )}
             </Row>
+            <HabitBadges category={category} />
             {at(`${year}`).map((plan) => (
               <PlanLine key={plan.id} plan={plan} value={value(plan)} tintEdge={tint.edge} />
             ))}
@@ -1114,6 +1222,7 @@ function Outline({
                 </Txt>
               )}
             </Row>
+            <HabitBadges category={category} />
             {roots.map((plan) => (
               <OutlineRow key={plan.id} plan={plan} depth={0} value={value} category={category} />
             ))}
@@ -1140,15 +1249,37 @@ function OutlineRow({
   value: Value;
   category: Category;
 }) {
-  const { c, db, open, today, mobile } = useApp();
+  const { c, db, open, today, mobile, change } = useApp();
   const tint = tintOf(category.tint, c.night);
   const kids = db.plans.filter((p) => p.parent === plan.id).sort(sortPlans);
   const items = plan.level === 'week' ? stepsOf(db, plan.id) : [];
   const current =
     plan.period === periodKey('week', ...(Object.values(isoWeek(today)) as [number, number]));
-  const [open_, setOpen] = useState(plan.level !== 'week' || current);
+  // Opens around today: this year's current quarter, month and week. A year being planned
+  // ahead (or looked back on) opens fully.
+  const range = periodRange(plan.period);
+  const now = range.start <= today && today <= range.end;
+  const elsewhere = parsePeriod(plan.period)!.year !== Number(today.slice(0, 4));
+  const [open_, setOpen] = useState(
+    plan.level === 'year' || (plan.level === 'week' ? current : now || elsewhere),
+  );
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(plan.title);
   const v = value(plan);
   const expandable = kids.length > 0 || items.length > 0;
+  const startRename = () => {
+    setDraft(plan.title);
+    setRenaming(true);
+  };
+  const commit = () => {
+    const next = draft.trim().slice(0, 160);
+    setRenaming(false);
+    if (next && next !== plan.title)
+      change((s) => ({
+        ...s,
+        plans: s.plans.map((p) => (p.id === plan.id ? { ...p, title: next } : p)),
+      }));
+  };
   return (
     <Col gap={2} style={{ marginLeft: depth ? (mobile ? 12 : 20) : 0 }}>
       <Row gap={8} style={{ minHeight: 36, borderRadius: 9 }}>
@@ -1178,26 +1309,68 @@ function OutlineRow({
             {periodLabel(plan.period)}
           </Txt>
         </View>
-        <Press
-          label={`Open plan ${plan.title}`}
-          onPress={() => open({ kind: 'plan', id: plan.id })}
-          style={styles.flex}
-        >
-          <Txt
-            size={14}
-            w={2}
-            lines={2}
-            color={plan.status === 'dropped' ? c.faint : c.ink}
-            style={plan.status === 'dropped' ? { textDecorationLine: 'line-through' } : undefined}
+        {renaming ? (
+          <TextInput
+            accessibilityLabel={`New title for ${plan.title}`}
+            autoFocus
+            value={draft}
+            onChangeText={setDraft}
+            onSubmitEditing={commit}
+            onBlur={commit}
+            onKeyPress={(event) => {
+              if (event.nativeEvent.key === 'Escape') {
+                setDraft(plan.title);
+                setRenaming(false);
+              }
+            }}
+            maxLength={160}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              color: c.ink,
+              backgroundColor: c.base,
+              borderWidth: 1,
+              borderColor: c.accent,
+              borderRadius: 8,
+              paddingHorizontal: 9,
+              paddingVertical: 5,
+              fontSize: 14,
+              fontFamily: 'DMMedium',
+            }}
+          />
+        ) : (
+          <Press
+            label={`Open plan ${plan.title}`}
+            onPress={() => open({ kind: 'plan', id: plan.id })}
+            onLongPress={startRename}
+            style={styles.flex}
           >
-            {plan.title}
-            {items.length ? (
-              <Txt size={12} color={c.sub}>
-                {`  ${items.filter((s) => s.done).length}/${items.length}`}
-              </Txt>
-            ) : null}
-          </Txt>
-        </Press>
+            <Txt
+              size={14}
+              w={2}
+              lines={2}
+              color={plan.status === 'dropped' ? c.faint : c.ink}
+              style={plan.status === 'dropped' ? { textDecorationLine: 'line-through' } : undefined}
+            >
+              {plan.title}
+              {items.length ? (
+                <Txt size={12} color={c.sub}>
+                  {`  ${items.filter((s) => s.done).length}/${items.length}`}
+                </Txt>
+              ) : null}
+            </Txt>
+          </Press>
+        )}
+        {!mobile && !renaming && (
+          <IconBtn
+            icon={Pencil}
+            label={`Rename ${plan.title}`}
+            size={13}
+            box={26}
+            color={c.faint}
+            onPress={startRename}
+          />
+        )}
         {!mobile && <MiniBar value={v} color={tint.edge} width={70} />}
         <Txt size={12} w={2} color={c.sub} style={{ width: 36, textAlign: 'right' }}>
           {percent(v)}

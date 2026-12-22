@@ -172,19 +172,23 @@ test('version 1 data upgrades with shared category ids; roadmap edits merge acro
   delete v1.categories;
   delete v1.plans;
   delete v1.steps;
+  delete v1.chapters;
+  v1.goals = v1.goals.map(({ chapter, ...goal }) => goal);
+  v1.habits = v1.habits.map(({ category, ...habit }) => habit);
   v1.version = 1;
   const upgraded = unpack(4, v1).db;
-  assert.equal(upgraded.version, 3);
+  assert.equal(upgraded.version, 4);
   assert.deepEqual(upgraded.categories, startingCategories());
   assert.deepEqual(upgraded.plans, []);
-  assert.equal(upgrade(upgrade(v1)).version, 3);
-  assert.equal(upgrade({ ...upgraded, version: 2 }).version, 3);
+  assert.deepEqual(upgraded.chapters, []);
+  assert.equal(upgrade(upgrade(v1)).version, 4);
+  assert.equal(upgrade({ ...upgraded, version: 2 }).version, 4);
   assert.equal(
     readArchive({
       format: 'SPARK-PORTABLE-1',
       workspace: { ...v1, shared: undefined, active: undefined },
     }).workspace.version,
-    3,
+    4,
   );
   const base = cloudData(cascade());
   const phone = structuredClone(base);
@@ -246,7 +250,9 @@ test('the API refuses an older save once the workspace holds newer data', async 
         .status,
       200,
     );
-    const v3 = cloudData(sample('2026-12-20'));
+    const v4 = cloudData(sample('2026-12-20'));
+    const v3 = { ...structuredClone(v4), version: 3 };
+    delete v3.chapters;
     const v2 = { ...structuredClone(v3), version: 2 };
     const v1 = structuredClone(v3);
     delete v1.categories;
@@ -265,19 +271,24 @@ test('the API refuses an older save once the workspace holds newer data', async 
       revision: 3,
       conflict: false,
     });
-    assert.deepEqual((await call('push', { revision: 3, payload: v2 })).body, {
-      revision: 3,
-      conflict: true,
+    assert.deepEqual((await call('push', { revision: 3, payload: v4 })).body, {
+      revision: 4,
+      conflict: false,
     });
-    assert.deepEqual((await call('push', { revision: 3, payload: v1 })).body, {
-      revision: 3,
-      conflict: true,
-    });
-    const extra = { ...v3, surprise: true };
-    assert.equal((await call('push', { revision: 3, payload: extra })).status, 400);
+    for (const older of [v3, v2, v1])
+      assert.deepEqual((await call('push', { revision: 4, payload: older })).body, {
+        revision: 4,
+        conflict: true,
+      });
+    const extra = { ...v4, surprise: true };
+    assert.equal((await call('push', { revision: 4, payload: extra })).status, 400);
+    const missing = { ...v4 };
+    delete missing.chapters;
+    assert.equal((await call('push', { revision: 4, payload: missing })).status, 400);
     const pulled = await call('pull', { known: -1 });
-    assert.equal(pulled.body.payload.version, 3);
-    assert.equal(pulled.body.payload.plans.length, v3.plans.length);
+    assert.equal(pulled.body.payload.version, 4);
+    assert.equal(pulled.body.payload.plans.length, v4.plans.length);
+    assert.deepEqual(pulled.body.payload.chapters, v4.chapters);
   } finally {
     await pg.close();
   }

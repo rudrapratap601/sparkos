@@ -28,8 +28,11 @@ import {
 } from 'lucide-react-native';
 import {
   clock,
+  currentHabits,
   dateKey,
   duration,
+  habitUnit,
+  habitValue,
   logHabit,
   markFor,
   prettyDay,
@@ -371,8 +374,9 @@ const stepFor = (target: number) =>
 
 export function HabitWidget() {
   const { db, day, today, c, change, open, navigate, notify } = useApp();
+  const habits = currentHabits(db);
   const days = week(day);
-  const done = db.habits.filter((h) => markFor(db, h, day).met).length;
+  const done = habits.filter((h) => markFor(db, h, day).met).length;
   const tone = (h: Habit) =>
     h.icon === 'Walk'
       ? c.accent
@@ -397,8 +401,8 @@ export function HabitWidget() {
             Daily habits
           </Txt>
           <Txt size={12} color={c.sub}>
-            {db.habits.length
-              ? `${done} of ${db.habits.length} done ${day === today ? 'today' : shortDay(day)}`
+            {habits.length
+              ? `${done} of ${habits.length} done ${day === today ? 'today' : shortDay(day)}`
               : 'One small practice a day'}
           </Txt>
         </Col>
@@ -411,7 +415,7 @@ export function HabitWidget() {
           onPress={() => navigate('Track')}
         />
       </Row>
-      {!db.habits.length && (
+      {!habits.length && (
         <Btn
           tone="soft"
           title="Add your first habit"
@@ -419,7 +423,7 @@ export function HabitWidget() {
           onPress={() => open({ kind: 'habit' })}
         />
       )}
-      {db.habits.map((h) => {
+      {habits.map((h) => {
         const mark = markFor(db, h, day);
         const color = tone(h);
         const streak = habitStreak(db, h, mark.met ? day : shift(day, -1));
@@ -438,7 +442,9 @@ export function HabitWidget() {
                   </Txt>
                   <Row gap={6}>
                     <Txt size={12} color={c.sub}>
-                      {mark.logged ? mark.amount : 0}/{mark.target} {mark.unit}
+                      {habitValue(mark.logged ? mark.amount : 0, mark.unit, mark.usual)}/
+                      {habitValue(mark.target, mark.unit, mark.usual)}{' '}
+                      {habitUnit(mark.unit, mark.usual)}
                     </Txt>
                     {streak >= 2 && (
                       <Row gap={3}>
@@ -499,7 +505,7 @@ export function HabitWidget() {
           </Col>
         );
       })}
-      {!!db.habits.length && (
+      {!!habits.length && (
         <Txt size={11} color={c.faint}>
           Last 7 days · filled = target met, tinted = logged below target, pale = not recorded
         </Txt>
@@ -591,11 +597,12 @@ export function ClockQuote() {
 
 export function HabitsMini() {
   const { db, today, c, navigate, open } = useApp();
-  const done = db.habits.filter((h) => markFor(db, h, today).met).length;
+  const habits = currentHabits(db);
+  const done = habits.filter((h) => markFor(db, h, today).met).length;
   return (
     <Press
       label="Today's habits"
-      onPress={() => (db.habits.length ? navigate('Track') : open({ kind: 'habit' }))}
+      onPress={() => (habits.length ? navigate('Track') : open({ kind: 'habit' }))}
       hover={c.wash}
       style={[
         styles.card,
@@ -618,10 +625,10 @@ export function HabitsMini() {
       </Row>
       <Row style={[styles.between, { marginTop: 8 }]}>
         <Txt size={24} w={3} style={{ fontVariant: ['tabular-nums'] }}>
-          {db.habits.length ? `${done}/${db.habits.length}` : 'Add'}
+          {habits.length ? `${done}/${habits.length}` : 'Add'}
         </Txt>
         <Row gap={4} style={{ flexWrap: 'wrap', maxWidth: 92, justifyContent: 'flex-end' }}>
-          {db.habits.slice(0, 8).map((h) => (
+          {habits.slice(0, 8).map((h) => (
             <View
               key={h.id}
               style={{
