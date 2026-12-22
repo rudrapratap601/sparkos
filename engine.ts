@@ -5,6 +5,7 @@ import {
   clock,
   draftSlots,
   duration,
+  localDate,
   markFor,
   pending,
   progress,
@@ -16,6 +17,7 @@ import {
   type Workspace,
 } from './model.ts';
 import { betterSlot, focusStats, goalPace, netFocus } from './insights.ts';
+import { paceOf, periodLabel, periodOfDay, periodRange, progressOf, stepsOf } from './roadmap.ts';
 
 export type Evidence = 'Observation' | 'Pattern' | 'Experiment';
 export type Action =
@@ -34,7 +36,9 @@ export type Action =
   | { kind: 'goal'; id?: string }
   | { kind: 'busy' }
   | { kind: 'log' }
-  | { kind: 'tab'; tab: 'Plan' | 'Review' | 'Track' | 'Goals' };
+  | { kind: 'tab'; tab: 'Plan' | 'Review' | 'Track' | 'Goals' }
+  | { kind: 'item'; id: string }
+  | { kind: 'roadmap'; id?: string; view?: 'Week' | 'Month' | 'Quarter'; period?: string };
 export type Kind =
   | 'start'
   | 'check'
@@ -48,7 +52,8 @@ export type Kind =
   | 'slot'
   | 'focus'
   | 'method'
-  | 'boost';
+  | 'boost'
+  | 'week';
 export type Recommendation = {
   id: string;
   kind: Kind;
@@ -272,6 +277,78 @@ export function recommend(
       });
   }
 
+  // Roadmap: week plans this week that have fallen behind an even pace through the week.
+  if (live) {
+    const week = periodOfDay('week', today);
+    const value = progressOf(s, today);
+    const end = localDate(periodRange(week).end).getTime();
+    const daysLeft = Math.round((end - localDate(today).getTime()) / 86_400_000) + 1;
+    for (const plan of s.plans) {
+      if (plan.level !== 'week' || plan.period !== week || plan.status !== 'active') continue;
+      const category = s.categories.find((c) => c.id === plan.category)?.name ?? 'Roadmap';
+      const items = stepsOf(s, plan.id);
+      const progress = value(plan);
+      const pace = paceOf(plan, progress, today);
+      if (plan.basis === 'children' && !items.length) {
+        if (pace.elapsed > 0)
+          add({
+            id: `week:${plan.id}:empty`,
+            kind: 'week',
+            title: `Add items to ${plan.title}`,
+            reason: `${category} · this week's plan has no checklist yet, so its progress cannot move. List three to five concrete steps and give each a day.`,
+            evidence: 'Observation',
+            score: 57,
+            label: 'Add items',
+            action: { kind: 'roadmap', id: plan.id },
+          });
+        continue;
+      }
+      if (pace.state !== 'behind') continue;
+      const gap = Math.round((pace.elapsed - progress) * 100);
+      const urgency = daysLeft <= 2 ? 8 : 0;
+      const left = daysLeft === 1 ? 'today is the last day' : `${plural(daysLeft, 'day')} left`;
+      if (plan.basis !== 'children') {
+        add({
+          id: `week:${plan.id}`,
+          kind: 'week',
+          title: `Catch up on ${plan.title}`,
+          reason: `${category} · ${Math.round(progress * 100)}% done and ${left} in ${periodLabel(week)}; an even pace would be ${Math.round(pace.elapsed * 100)}% by now.`,
+          evidence: 'Observation',
+          score: Math.min(84, 58 + Math.round(gap / 3) + urgency),
+          label: 'Open plan',
+          action: { kind: 'roadmap', id: plan.id },
+        });
+        continue;
+      }
+      const open = items.filter((x) => !x.done);
+      const overdue = open.filter((x) => x.day && x.day < today);
+      const todays = open.filter((x) => x.day === today);
+      const loose = open.filter((x) => !x.day);
+      // Start with what slipped, then today's items, then anything still without a day.
+      const next = overdue[0] ?? todays[0] ?? loose[0] ?? open[0];
+      const perDay = Math.ceil(open.length / Math.max(1, daysLeft));
+      const extras = [
+        overdue.length
+          ? `${plural(overdue.length, 'item')} from earlier days ${overdue.length === 1 ? 'is' : 'are'} still open.`
+          : '',
+        loose.length
+          ? `${plural(loose.length, 'item')} ${loose.length === 1 ? 'has' : 'have'} no day yet.`
+          : '',
+      ].filter(Boolean);
+      const ahead = next.day !== undefined && next.day >= today;
+      add({
+        id: `week:${plan.id}`,
+        kind: 'week',
+        title: `Catch up on ${plan.title}`,
+        reason: `${category} · ${items.length - open.length}/${items.length} items done, ${left} — ${perDay === 1 ? 'one a day' : `about ${perDay} a day`} finishes ${periodLabel(week)}. ${extras.join(' ')}${extras.length ? ' ' : ''}Start with: ${next.text}.`,
+        evidence: 'Observation',
+        score: Math.min(84, 60 + Math.round(gap / 3) + urgency),
+        label: ahead ? 'Open week' : 'Plan item',
+        action: ahead ? { kind: 'roadmap', view: 'Week', period: week } : { kind: 'item', id: next.id },
+      });
+    }
+  }
+
   if (live) {
     const missed = s.tasks
       .filter(
@@ -407,6 +484,7 @@ export function recommend(
         (item.kind === 'habit' ||
         item.kind === 'streak' ||
         item.kind === 'pace' ||
+        item.kind === 'week' ||
         item.kind === 'start'
           ? 2
           : 1)

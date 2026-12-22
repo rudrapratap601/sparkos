@@ -645,6 +645,7 @@ export function RoadmapToday() {
               <Txt size={11} w={2} color={c.sub}>
                 {percent(value(plan))}
               </Txt>
+              <PaceBadge state={paceOf(plan, value(plan), today).state} />
             </Row>
           </Press>
         );

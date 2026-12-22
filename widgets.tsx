@@ -12,6 +12,7 @@ import {
   Leaf,
   ListRestart,
   MessageCircle,
+  Route,
   Plus,
   Quote,
   RefreshCw,
@@ -55,6 +56,7 @@ import {
   styles,
   useApp,
 } from './ui';
+import { zoomTo } from './roadmap-store';
 
 const icons: Record<Kind, LucideIcon> = {
   start: Plus,
@@ -70,6 +72,7 @@ const icons: Record<Kind, LucideIcon> = {
   focus: ShieldCheck,
   method: FlaskConical,
   boost: Sparkles,
+  week: Route,
 };
 const evidenceLabel = {
   Observation: 'From your records',
@@ -145,6 +148,12 @@ export function useRun() {
         return open({ kind: 'log' });
       case 'tab':
         return navigate(action.tab);
+      case 'item':
+        return open({ kind: 'item', id: action.id });
+      case 'roadmap':
+        if (action.id) return open({ kind: 'plan', id: action.id });
+        if (action.view) zoomTo(action.view, action.period ?? null);
+        return navigate('Roadmap');
     }
   };
 }
@@ -246,7 +255,7 @@ function CoachVoice({
         <Col gap={8}>
           <Txt size={12} color={c.sub}>
             Send these recommendation titles and reasons to Groq for wording? They can include goal,
-            habit and activity names. Reflections and raw history are never sent.
+            habit, activity and roadmap plan names. Reflections and raw history are never sent.
           </Txt>
           <Row gap={8}>
             <Btn

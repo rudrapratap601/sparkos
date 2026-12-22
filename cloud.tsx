@@ -840,7 +840,7 @@ export function SyncSettings() {
           </Heading>
           <Txt size={13} color={c.sub}>
             Optional. When you ask for a summary, SPARK sends the visible recommendation titles and
-            reasons — which can include goal, habit and activity names — plus your greeting name to Groq
+            reasons — which can include goal, habit, activity and roadmap plan names — plus your greeting name to Groq
             through your Vercel server. Reflections, emails and raw history are never sent. Rule-based
             suggestions work without it.
           </Txt>

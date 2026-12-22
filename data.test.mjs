@@ -260,7 +260,16 @@ test('recommendation engine: ranked, explainable, private and grounded in real r
   }
   const drafted = recs.filter((r) => r.action.kind === 'task' && !r.action.id);
   assert.equal(new Set(drafted.map((r) => `${r.action.day}:${r.action.time}`)).size, drafted.length);
-  const empty = { ...sample(today), goals: [], habits: [], tasks: [], sessions: [], log: {} };
+  const empty = {
+    ...sample(today),
+    goals: [],
+    habits: [],
+    tasks: [],
+    sessions: [],
+    log: {},
+    plans: [],
+    steps: [],
+  };
   assert.deepEqual(
     recommend(empty, today, today, 600).map((r) => r.id),
     ['start:goal', 'start:habit'],

@@ -370,3 +370,89 @@ test('week items: days, scheduling into the calendar, blocks ticking items, and 
     'the calendar block stays, unlinked',
   );
 });
+
+test('week-behind recommendations: honest catch-up maths, the right next item, quiet when on pace', async () => {
+  const { recommend } = await import('./engine.ts');
+  const saturday = '2027-01-09';
+  const s = sample(saturday);
+  const before = structuredClone(s);
+  const recs = recommend(s, saturday, saturday, 600);
+  assert.deepEqual(s, before, 'recommendations never change data');
+  const engineering = recs.find((r) => r.id === 'week:road-week');
+  assert.equal(engineering.kind, 'week');
+  assert.equal(engineering.evidence, 'Observation');
+  assert.equal(engineering.title, 'Catch up on REST APIs with Express');
+  assert.equal(
+    engineering.reason,
+    'Engineering · 2/5 items done, 2 days left — about 2 a day finishes W1. 2 items from earlier days are still open. 1 item has no day yet. Start with: JWT sign-in.',
+  );
+  assert.equal(engineering.label, 'Plan item');
+  assert.deepEqual(engineering.action, { kind: 'item', id: 'road-week-3' });
+  assert.equal(engineering.score, 78);
+  const health = recs.find((r) => r.id === 'week:road-fit');
+  assert.match(health.reason, /^Health · 2\/4 items done, 2 days left — one a day finishes W1\./);
+  assert.deepEqual(
+    health.action,
+    { kind: 'item', id: 'road-fit-3' },
+    'Friday walk slipped, so it comes first',
+  );
+  for (let i = 1; i < recs.length; i++) assert.ok(recs[i - 1].score >= recs[i].score);
+
+  const monday = '2027-01-04';
+  assert.equal(
+    recommend(sample(monday), monday, monday, 600).some((r) => r.kind === 'week'),
+    false,
+    'nothing is behind on the first morning of a week',
+  );
+  assert.equal(
+    recommend(s, '2027-01-08', saturday, 600).some((r) => r.kind === 'week'),
+    false,
+    'week pace is only judged for today',
+  );
+
+  const tuesday = '2027-01-05';
+  const extra = sample(tuesday);
+  extra.plans.push(
+    {
+      id: 'study-week',
+      level: 'week',
+      period: '2027-W01',
+      parent: '',
+      category: 'academics',
+      title: 'Revise Data Mining',
+      outcome: '',
+      notes: '',
+      basis: 'children',
+      goal: '',
+      status: 'active',
+      order: 0,
+    },
+    {
+      id: 'count-week',
+      level: 'week',
+      period: '2027-W01',
+      parent: '',
+      category: 'academics',
+      title: 'Solve 20 SQL problems',
+      outcome: '',
+      notes: '',
+      basis: 'measure',
+      measure: { unit: 'problems', target: 20, value: 0 },
+      goal: '',
+      status: 'active',
+      order: 1,
+    },
+  );
+  const more = recommend(extra, tuesday, tuesday, 600);
+  const empty = more.find((r) => r.id === 'week:study-week:empty');
+  assert.equal(empty?.label, 'Add items');
+  assert.deepEqual(empty?.action, { kind: 'roadmap', id: 'study-week' });
+  const counted = more.find((r) => r.id === 'week:count-week');
+  assert.equal(
+    counted?.reason,
+    'Academics (BCA) · 0% done and 6 days left in W1; an even pace would be 14% by now.',
+  );
+  assert.deepEqual(counted?.action, { kind: 'roadmap', id: 'count-week' });
+  assert.equal(recommend(s, saturday, saturday, 600).filter((r) => r.kind === 'week').length, 2);
+  assert.ok(more.filter((r) => r.kind === 'week').length <= 2, 'at most two week nudges at once');
+});

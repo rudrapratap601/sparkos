@@ -598,3 +598,34 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
     }
   });
 }
+
+if (process.env.SPARK_BROWSER_TEST === '1') {
+  const { chromium } = await import('playwright-core');
+  test(
+    'roadmap recommendation: a week behind pace offers its next item',
+    { timeout: 40000 },
+    async () => {
+      const browser = await chromium.launch({ channel: 'chrome', headless: true });
+      try {
+        const page = await (
+          await browser.newContext({ viewport: { width: 1440, height: 950 } })
+        ).newPage();
+        page.setDefaultTimeout(6000);
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        // Saturday of 2027-W01: the sample week is 2/5 done with two days left.
+        await page.clock.setFixedTime(new Date('2027-01-09T10:00:00'));
+        await page.goto('http://127.0.0.1:4381/');
+        await press(page, 'Review');
+        await press(page, 'Plan item: Catch up on REST APIs with Express');
+        assert.equal(
+          await page.getByLabel('Item', { exact: true }).first().inputValue(),
+          'JWT sign-in',
+        );
+        assert.deepEqual(errors, []);
+      } finally {
+        await browser.close();
+      }
+    },
+  );
+}

@@ -124,6 +124,14 @@ Deterministic and explainable ([source](./engine.ts)); it reads structured recor
 | Problem-first vs explanation-first results | Experiment, needs at least 3 valid checks each |
 | Habit that coincides with more study (28 days, at least 5 days each way) | Pattern, labelled as not proof |
 
+
+**Roadmap week pace.**
+- When a week plan falls behind an even pace through the week, you get a "Catch up on …" suggestion. It shows items done, days left, how many a day finishes the week, which items slipped or have no day, and the item to start with.
+- Its button opens that item (to give it a day or a calendar slot), or opens the week if the item is already planned for today or later.
+- A week plan with no checklist gets an "Add items" nudge. Plans measured by a number or a goal compare their percentage with the even pace.
+- At most two week suggestions show at once. Nothing shows on a Monday morning, and only today is judged.
+- The Today card marks each week plan on track, behind or ahead.
+
 ## Appearance and shortcuts
 
 Use the sun/moon in the top bar, or **Settings → Appearance**. The cream and espresso themes crossfade and respect the system's reduced-motion setting. Change the greeting name under **Settings → Greeting name** and save. **Ctrl K** / **⌘ K** or the magnifier searches pages, activities, goals and habits (never reflections).
