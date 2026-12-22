@@ -25,6 +25,7 @@ const task = z
     fixed: z.boolean(),
     done: z.boolean(),
     tint: z.enum(['Mint', 'Iris', 'Coral', 'Blue', 'Gold']).optional(),
+    item: id.optional(),
   })
   .refine((t) => t.time + t.minutes <= 1440);
 const goal = z.object({
@@ -116,7 +117,7 @@ const plan = z.object({
 });
 const portable = z
   .object({
-    version: z.literal(2),
+    version: z.literal(3),
     wake: minute,
     bed: minute,
     weekly: count.max(6),
@@ -180,17 +181,20 @@ export function cloudData(db: Workspace): Wire {
   // Neither the private note map nor any future fields enter this explicit wire format.
   return cloud.parse({ ...portable.parse(db), active: db.active, shared: db.shared ?? {} });
 }
-// Version 1 data (before the roadmap) gains empty roadmap lists and the starting categories.
-// Older app copies reject version 2, so they cannot silently strip roadmap rows when syncing.
+// Each version only adds fields. Version 2 added the roadmap (version 1 data gains empty
+// roadmap lists and the starting categories); version 3 links calendar blocks to roadmap items.
+// Older app copies reject newer versions, so they cannot silently strip fields when syncing.
 export function upgrade(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
-  const value = raw as Record<string, unknown>;
-  if (value.version !== 1) return raw;
-  return { ...value, version: 2, categories: startingCategories(), plans: [], steps: [] };
+  let value = raw as Record<string, unknown>;
+  if (value.version === 1)
+    value = { ...value, version: 2, categories: startingCategories(), plans: [], steps: [] };
+  if (value.version === 2) value = { ...value, version: 3 };
+  return value;
 }
 export function blank(): Wire {
   return {
-    version: 2,
+    version: 3,
     wake: 480,
     bed: 1380,
     weekly: 0,
@@ -298,7 +302,7 @@ export function mergeData(base: Wire, local: Wire, remote: Wire, prefer?: Prefer
     [remote.wake, remote.bed],
   );
   const doc: Wire = {
-    version: 2,
+    version: 3,
     wake,
     bed,
     log,

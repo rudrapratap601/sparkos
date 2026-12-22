@@ -1,6 +1,12 @@
 import Transfer from './transfer';
 import { SyncSettings, useLink } from './cloud';
-import { BreakDownForm, CategoriesForm, PlanForm } from './roadmap-forms';
+import {
+  BreakDownForm,
+  CategoriesForm,
+  ItemForm,
+  PlanForm,
+  WeekReviewForm,
+} from './roadmap-forms';
 import { periodLabel } from './roadmap';
 import { logSession, occurrences, slotError, type Frequency } from './model';
 import React, { useState } from 'react';
@@ -112,6 +118,8 @@ const modalTitles: Record<Dialog['kind'], string> = {
   plan: 'Roadmap plan',
   breakdown: 'Break down',
   categories: 'Categories',
+  item: 'Checklist item',
+  review: 'Weekly review',
 };
 function Sheet({ children }: Body) {
   const { popup, c, close } = useApp();
@@ -1547,6 +1555,10 @@ function BodyFor(props: Dialog) {
       return <BreakDownForm {...props} />;
     case 'categories':
       return <CategoriesForm />;
+    case 'item':
+      return <ItemForm {...props} />;
+    case 'review':
+      return <WeekReviewForm {...props} />;
   }
 }
 export default function Dialogs() {

@@ -30,3 +30,13 @@ export type Undo = { label: string; removed: Removed; at: number };
 export const lastRemoval = store<Undo | null>(null);
 export const useLastRemoval = () =>
   useSyncExternalStore(lastRemoval.subscribe, lastRemoval.get, lastRemoval.get);
+
+// Which zoom the Roadmap tab shows and the period it is focused on (null: around today).
+export type Zoom = 'Year' | 'Quarter' | 'Month' | 'Week' | 'Outline';
+export const zoom = store<{ view: Zoom; period: string | null }>({ view: 'Year', period: null });
+export const useZoom = () => useSyncExternalStore(zoom.subscribe, zoom.get, zoom.get);
+// Jump to a quarter, month or week (keeps the shown year in step).
+export function zoomTo(view: Zoom, period: string | null) {
+  if (period) shownYear.set(Number(period.slice(0, 4)));
+  zoom.set({ view, period });
+}

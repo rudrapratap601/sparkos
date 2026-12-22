@@ -122,7 +122,7 @@ test('Neon + Vercel API: owner login, two devices, offline edits, conflict, priv
     await fill(a, 'Title', 'Roadmap sync check');
     await click(a, 'Add plan');
     await eventually(async () => (await payload())?.plans?.some((p) => p.title === 'Roadmap sync check'));
-    assert.equal((await payload()).version, 2);
+    assert.equal((await payload()).version, 3);
     await refresh(b);
     await click(b, 'Roadmap');
     await b.getByRole('button', { name: 'Open plan Roadmap sync check', exact: true }).first().waitFor();

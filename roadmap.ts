@@ -6,10 +6,12 @@ import {
   localDate,
   progress as goalProgress,
   shift,
+  slotError,
   weeksInYear,
   type PlanStep,
   type RoadmapLevel,
   type RoadmapPlan,
+  type Task,
   type Tint,
   type Workspace,
 } from './model.ts';
@@ -453,4 +455,184 @@ export const tintNames = Object.keys(tints) as Tint[];
 export function tintOf(tint: Tint | undefined, night: boolean) {
   const [paper, ink, edge] = (tints[tint ?? 'Slate'] ?? tints.Slate)[night ? 'dark' : 'light'];
   return { paper, ink, edge };
+}
+
+// ─── Daily execution: week items on days, calendar blocks and the weekly review ─────────────
+
+export function shiftWeek(period: string, delta: number) {
+  const p = parsePeriod(period);
+  if (!p || p.level !== 'week') return period;
+  return periodOfDay('week', shift(isoWeekStart(p.year, p.index), delta * 7));
+}
+// Moves any period forwards or backwards by whole periods of its own level.
+export function shiftPeriod(period: string, delta: number) {
+  const p = parsePeriod(period);
+  if (!p) return period;
+  if (p.level === 'year') return `${p.year + delta}`;
+  if (p.level === 'week') return shiftWeek(period, delta);
+  const size = p.level === 'quarter' ? 4 : 12;
+  const index = p.year * size + p.index - 1 + delta;
+  return periodKey(p.level, Math.floor(index / size), (((index % size) + size) % size) + 1);
+}
+export function weekDays(period: string) {
+  const { start } = periodRange(period);
+  return Array.from({ length: 7 }, (_, i) => shift(start, i));
+}
+
+export type WeekItem = { step: PlanStep; plan: RoadmapPlan };
+// Checklist items of every active week plan in a week, in plan then item order.
+export function weekItems(db: Workspace, period: string): WeekItem[] {
+  const plans = db.plans
+    .filter((p) => p.level === 'week' && p.period === period && p.status !== 'dropped')
+    .sort(sortPlans);
+  return plans.flatMap((plan) => stepsOf(db, plan.id).map((step) => ({ step, plan })));
+}
+export function dayItems(db: Workspace, day: string) {
+  return weekItems(db, periodOfDay('week', day)).filter((x) => x.step.day === day);
+}
+export const blocksOf = (db: Pick<Workspace, 'tasks'>, item: string) =>
+  db.tasks
+    .filter((t) => t.item === item)
+    .sort((a, b) => a.day.localeCompare(b.day) || a.time - b.time);
+
+// Calendar blocks only know five tints; nearby category colours share one.
+export function taskTint(tint: Tint | undefined): Task['tint'] {
+  if (tint === 'Rose') return 'Coral';
+  if (tint === 'Teal') return 'Mint';
+  if (tint === 'Plum') return 'Iris';
+  if (tint === 'Olive') return 'Gold';
+  if (tint === 'Slate' || !tint) return 'Blue';
+  return tint;
+}
+// The nearest plan in the chain that names a SPARK goal, so blocks count towards it.
+export function linkedGoal(db: Workspace, plan: RoadmapPlan | undefined) {
+  const seen = new Set<string>();
+  for (let p = plan; p && !seen.has(p.id); p = db.plans.find((x) => x.id === p!.parent)) {
+    seen.add(p.id);
+    if (p.goal && db.goals.some((g) => g.id === p!.goal)) return p.goal;
+  }
+  return '';
+}
+
+// Puts an item on the calendar as a timed block linked to it. Overlaps are refused.
+export function scheduleItem(
+  db: Workspace,
+  id: string,
+  slot: { day: string; time: number; minutes: number },
+  makeId: () => string,
+): { db: Workspace; error: string } {
+  const step = db.steps.find((s) => s.id === id);
+  const plan = db.plans.find((p) => p.id === step?.plan);
+  if (!step || !plan) return { db, error: 'That item no longer exists.' };
+  const error = slotError(db.tasks, slot);
+  if (error) return { db, error };
+  const category = db.categories.find((c) => c.id === plan.category);
+  const task: Task = {
+    id: makeId(),
+    title: step.text.slice(0, 160),
+    step: plan.title.slice(0, 160),
+    question: '',
+    goal: linkedGoal(db, plan),
+    day: slot.day,
+    time: slot.time,
+    minutes: slot.minutes,
+    fixed: false,
+    done: false,
+    tint: taskTint(category?.tint),
+    item: step.id,
+  };
+  return {
+    db: {
+      ...db,
+      tasks: [...db.tasks, task],
+      steps: db.steps.map((s) =>
+        s.id === id ? { ...s, day: slot.day, minutes: slot.minutes } : s,
+      ),
+    },
+    error: '',
+  };
+}
+
+// A finished calendar block ticks its item once every block for it is done; reopening a block
+// reopens the item. Ticking an item never touches the calendar.
+export function linkItems(prev: Workspace, next: Workspace): Workspace {
+  const flipped = new Set<string>();
+  for (const task of next.tasks) {
+    if (!task.item) continue;
+    const before = prev.tasks.find((t) => t.id === task.id);
+    if (before && before.done !== task.done) flipped.add(task.item);
+  }
+  if (!flipped.size) return next;
+  return {
+    ...next,
+    steps: next.steps.map((step) => {
+      if (!flipped.has(step.id)) return step;
+      const blocks = next.tasks.filter((t) => t.item === step.id);
+      const done = blocks.length > 0 && blocks.every((t) => t.done);
+      return done === step.done ? step : { ...step, done };
+    }),
+  };
+}
+
+export type ReviewChoice = 'done' | 'carry' | 'drop';
+// Sunday review: settle each open item, then start next week's plans (one per category with a
+// title or carried items). Carried items keep their text but lose their day.
+export function closeWeek(
+  db: Workspace,
+  period: string,
+  choices: Record<string, ReviewChoice>,
+  titles: Record<string, string>,
+  makeId: () => string,
+): Workspace {
+  const next = shiftWeek(period, 1);
+  const items = weekItems(db, period).filter((x) => !x.step.done);
+  let plans = [...db.plans];
+  let steps = [...db.steps];
+  const targets = new Map<string, string>();
+  const targetFor = (category: string, fallback: RoadmapPlan | undefined) => {
+    const known = targets.get(category);
+    if (known) return known;
+    let plan = plans.find(
+      (p) =>
+        p.level === 'week' &&
+        p.period === next &&
+        p.category === category &&
+        p.status !== 'dropped',
+    );
+    if (!plan) {
+      const title = titles[category]?.trim() || fallback?.title || 'Next week';
+      plan = blankPlan({
+        id: makeId(),
+        level: 'week',
+        period: next,
+        parent: parentOptions({ ...db, plans }, 'week', next, category)[0]?.id ?? '',
+        category,
+        title: title.slice(0, 160),
+        order: nextOrder({ plans }, next, category),
+      });
+      plans = [...plans, plan];
+    }
+    targets.set(category, plan.id);
+    return plan.id;
+  };
+  for (const { step, plan } of items) {
+    const choice = choices[step.id] ?? 'carry';
+    if (choice === 'done') steps = steps.map((s) => (s.id === step.id ? { ...s, done: true } : s));
+    else if (choice === 'drop') steps = steps.filter((s) => s.id !== step.id);
+    else {
+      const target = targetFor(plan.category, plan);
+      const order = steps.filter((s) => s.plan === target).length;
+      steps = steps.map((s) =>
+        s.id === step.id ? { ...s, plan: target, day: undefined, order } : s,
+      );
+    }
+  }
+  for (const [category, title] of Object.entries(titles))
+    if (title.trim() && db.categories.some((c) => c.id === category))
+      targetFor(category, undefined);
+  const dropped = new Set(items.filter((x) => choices[x.step.id] === 'drop').map((x) => x.step.id));
+  const tasks = db.tasks.map((t) =>
+    t.item && dropped.has(t.item) ? { ...t, item: undefined } : t,
+  );
+  return { ...db, plans, steps, tasks };
 }

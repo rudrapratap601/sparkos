@@ -25,8 +25,9 @@ const FIELDS = [
   'wake',
   'weekly',
 ];
-// Version 2 adds the roadmap. Version 1 is still accepted until a device saves version 2; after
-// that the push below refuses older payloads so an out-of-date app cannot strip roadmap rows.
+// Version 2 added the roadmap and version 3 links calendar blocks to roadmap items. An older
+// version is accepted only until a device saves a newer one; after that the push below refuses
+// older payloads, so an out-of-date app cannot strip fields it does not know.
 const FIELDS_V2 = [...FIELDS, 'categories', 'plans', 'steps'].sort();
 const PRIVATE = "array['reflections','shared','active']";
 const MAX_BODY = 4_300_000; // Below Vercel's 4.5 MB function request limit.
@@ -156,11 +157,11 @@ const clip = (value, size) =>
 
 export function checkPayload(p) {
   if (!plain(p)) return 'Workspace must be an object.';
-  if (p.version !== 1 && p.version !== 2) return 'Unsupported workspace version.';
-  if (Object.keys(p).sort().join() !== (p.version === 2 ? FIELDS_V2 : FIELDS).join())
+  if (![1, 2, 3].includes(p.version)) return 'Unsupported workspace version.';
+  if (Object.keys(p).sort().join() !== (p.version >= 2 ? FIELDS_V2 : FIELDS).join())
     return 'Unexpected workspace fields.';
   const lists = ['goals', 'tasks', 'habits', 'sessions'];
-  if (p.version === 2) lists.push('categories', 'plans', 'steps');
+  if (p.version >= 2) lists.push('categories', 'plans', 'steps');
   for (const key of lists)
     if (!Array.isArray(p[key])) return `Workspace ${key} must be a list.`;
   for (const key of ['log', 'busy', 'shared'])

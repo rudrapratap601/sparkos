@@ -27,6 +27,7 @@ export type Task = {
   question: string;
   fixed: boolean;
   done: boolean;
+  item?: string; // roadmap checklist item this calendar block works on
 };
 export type Habit = {
   id: string;
@@ -106,7 +107,7 @@ export type PlanStep = {
   order: number;
 };
 export type Workspace = {
-  version: 2;
+  version: 3;
   goals: Goal[];
   tasks: Task[];
   habits: Habit[];
@@ -715,7 +716,7 @@ export function sample(day: string): Workspace {
     breath: { amount: 5, usual: 5, minimum: 3, unit: 'min' },
   };
   return {
-    version: 2,
+    version: 3,
     goals,
     tasks,
     habits,
@@ -806,12 +807,25 @@ function sampleRoadmap(day: string): Pick<Workspace, 'plans' | 'steps'> {
     }),
   ];
   const steps: PlanStep[] = [];
-  const add = (plan: string, items: string[], done: number) =>
+  const monday = isoWeekStart(year, number);
+  const add = (plan: string, items: string[], done: number, days: Array<number | null> = []) =>
     items.forEach((text, order) =>
-      steps.push({ id: `${plan}-${order + 1}`, plan, text, done: order < done, order }),
+      steps.push({
+        id: `${plan}-${order + 1}`,
+        plan,
+        text,
+        done: order < done,
+        order,
+        ...(days[order] != null ? { day: shift(monday, days[order]!) } : {}),
+      }),
     );
-  add('road-week', ['CRUD API with Express', 'Postgres with Prisma', 'JWT sign-in', 'Deploy to Vercel', 'API tests'], 2);
-  add('road-fit', ['Monday walk', 'Wednesday walk', 'Friday walk', 'Sunday long walk'], 2);
+  add(
+    'road-week',
+    ['CRUD API with Express', 'Postgres with Prisma', 'JWT sign-in', 'Deploy to Vercel', 'API tests'],
+    2,
+    [0, 1, 2, 3, null],
+  );
+  add('road-fit', ['Monday walk', 'Wednesday walk', 'Friday walk', 'Sunday long walk'], 2, [0, 2, 4, 6]);
   // Last week, when it belongs to the same month, is finished.
   const previous = number - 1;
   if (previous >= 1 && shift(isoWeekStart(year, previous), 3).slice(5, 7) === pad(month)) {

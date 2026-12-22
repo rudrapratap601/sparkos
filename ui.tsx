@@ -128,7 +128,9 @@ export type Dialog = {
     | 'mark'
     | 'plan'
     | 'breakdown'
-    | 'categories';
+    | 'categories'
+    | 'item'
+    | 'review';
   id?: string;
   level?: RoadmapLevel;
   period?: string;

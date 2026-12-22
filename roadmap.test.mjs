@@ -174,16 +174,17 @@ test('version 1 data upgrades with shared category ids; roadmap edits merge acro
   delete v1.steps;
   v1.version = 1;
   const upgraded = unpack(4, v1).db;
-  assert.equal(upgraded.version, 2);
+  assert.equal(upgraded.version, 3);
   assert.deepEqual(upgraded.categories, startingCategories());
   assert.deepEqual(upgraded.plans, []);
-  assert.equal(upgrade(upgrade(v1)).version, 2);
+  assert.equal(upgrade(upgrade(v1)).version, 3);
+  assert.equal(upgrade({ ...upgraded, version: 2 }).version, 3);
   assert.equal(
     readArchive({
       format: 'SPARK-PORTABLE-1',
       workspace: { ...v1, shared: undefined, active: undefined },
     }).workspace.version,
-    2,
+    3,
   );
   const base = cloudData(cascade());
   const phone = structuredClone(base);
@@ -212,7 +213,7 @@ test('version 1 data upgrades with shared category ids; roadmap edits merge acro
   );
 });
 
-test('the API refuses a version 1 save once the workspace holds version 2 data', async () => {
+test('the API refuses an older save once the workspace holds newer data', async () => {
   const pg = new PGlite();
   const query = async (text, params = []) => (await pg.query(text, params)).rows;
   const env = {
@@ -245,8 +246,9 @@ test('the API refuses a version 1 save once the workspace holds version 2 data',
         .status,
       200,
     );
-    const v2 = cloudData(sample('2026-12-20'));
-    const v1 = structuredClone(v2);
+    const v3 = cloudData(sample('2026-12-20'));
+    const v2 = { ...structuredClone(v3), version: 2 };
+    const v1 = structuredClone(v3);
     delete v1.categories;
     delete v1.plans;
     delete v1.steps;
@@ -259,16 +261,112 @@ test('the API refuses a version 1 save once the workspace holds version 2 data',
       revision: 2,
       conflict: false,
     });
-    assert.deepEqual((await call('push', { revision: 2, payload: v1 })).body, {
-      revision: 2,
+    assert.deepEqual((await call('push', { revision: 2, payload: v3 })).body, {
+      revision: 3,
+      conflict: false,
+    });
+    assert.deepEqual((await call('push', { revision: 3, payload: v2 })).body, {
+      revision: 3,
       conflict: true,
     });
-    const extra = { ...v2, surprise: true };
-    assert.equal((await call('push', { revision: 2, payload: extra })).status, 400);
+    assert.deepEqual((await call('push', { revision: 3, payload: v1 })).body, {
+      revision: 3,
+      conflict: true,
+    });
+    const extra = { ...v3, surprise: true };
+    assert.equal((await call('push', { revision: 3, payload: extra })).status, 400);
     const pulled = await call('pull', { known: -1 });
-    assert.equal(pulled.body.payload.version, 2);
-    assert.equal(pulled.body.payload.plans.length, v2.plans.length);
+    assert.equal(pulled.body.payload.version, 3);
+    assert.equal(pulled.body.payload.plans.length, v3.plans.length);
   } finally {
     await pg.close();
   }
+});
+
+test('week items: days, scheduling into the calendar, blocks ticking items, and the weekly review', async () => {
+  const { closeWeek, dayItems, linkItems, scheduleItem, shiftWeek, weekDays, weekItems } =
+    await import('./roadmap.ts');
+  assert.deepEqual(weekDays('2027-W01'), [
+    '2027-01-04',
+    '2027-01-05',
+    '2027-01-06',
+    '2027-01-07',
+    '2027-01-08',
+    '2027-01-09',
+    '2027-01-10',
+  ]);
+  assert.equal(shiftWeek('2026-W53', 1), '2027-W01');
+  assert.equal(shiftWeek('2027-W01', -1), '2026-W53');
+  let db = cascade();
+  db.plans = db.plans.map((p) => (p.id === 'jan' ? { ...p, goal: db.goals[1].id } : p));
+  db.steps = db.steps.map((s) => (s.id === 'd' ? { ...s, day: '2027-01-06' } : s));
+  assert.deepEqual(
+    weekItems(db, '2027-W01').map((x) => x.step.id),
+    ['a', 'b', 'c', 'd'],
+  );
+  assert.deepEqual(
+    dayItems(db, '2027-01-06').map((x) => x.step.id),
+    ['d'],
+  );
+  let n = 0;
+  const made = scheduleItem(
+    db,
+    'd',
+    { day: '2027-01-06', time: 600, minutes: 45 },
+    () => `block-${++n}`,
+  );
+  assert.equal(made.error, '');
+  const block = made.db.tasks.find((t) => t.item === 'd');
+  assert.equal(block.goal, db.goals[1].id, 'blocks count towards the goal linked higher up');
+  assert.equal(block.tint, 'Iris');
+  assert.equal(block.step, 'Node basics');
+  assert.match(
+    scheduleItem(made.db, 'c', { day: '2027-01-06', time: 620, minutes: 30 }, () => 'x').error,
+    /./,
+    'overlapping blocks are refused',
+  );
+  db = made.db;
+  const ticked = linkItems(db, {
+    ...db,
+    tasks: db.tasks.map((t) => (t.item === 'd' ? { ...t, done: true } : t)),
+  });
+  assert.equal(ticked.steps.find((s) => s.id === 'd').done, true);
+  const reopened = linkItems(ticked, {
+    ...ticked,
+    tasks: ticked.tasks.map((t) => (t.item === 'd' ? { ...t, done: false } : t)),
+  });
+  assert.equal(reopened.steps.find((s) => s.id === 'd').done, false);
+  const added = { ...db, tasks: [...db.tasks, { ...block, id: 'block-new', done: false }] };
+  assert.equal(linkItems(db, added), added, 'a new block does not change its item');
+  const closed = closeWeek(
+    db,
+    '2027-W01',
+    { d: 'carry', a: 'done' },
+    { engineering: 'APIs and databases', health: 'Walk four times' },
+    () => `next-${++n}`,
+  );
+  const next = closed.plans.filter((p) => p.period === '2027-W02');
+  assert.deepEqual(
+    next.map((p) => [p.category, p.parent]).sort(),
+    [
+      ['engineering', 'jan'],
+      ['health', ''],
+    ],
+    'next week gains one plan per category, under the right month',
+  );
+  assert.ok(next.some((p) => p.title === 'Walk four times'));
+  const carried = closed.steps.find((s) => s.id === 'd');
+  assert.equal(closed.plans.find((p) => p.id === carried.plan).period, '2027-W02');
+  assert.equal(carried.day, undefined);
+  assert.deepEqual(roadmapProblems(closed), []);
+  const dropped = closeWeek(db, '2027-W01', { d: 'drop' }, {}, () => `drop-${++n}`);
+  assert.equal(
+    dropped.steps.some((s) => s.id === 'd'),
+    false,
+  );
+  assert.equal(
+    dropped.tasks.find((t) => t.id === block.id).item,
+    undefined,
+    'the calendar block stays, unlinked',
+  );
 });

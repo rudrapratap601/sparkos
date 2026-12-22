@@ -1,6 +1,6 @@
 // The Roadmap tab: plan a year top-down (year → quarter → month → week) and track it bottom-up.
 import React, { useEffect, useMemo, useState } from 'react';
-import { TextInput, View, type LayoutChangeEvent } from 'react-native';
+import { View, type LayoutChangeEvent } from 'react-native';
 import {
   Check,
   ChevronDown,
@@ -8,7 +8,6 @@ import {
   ChevronRight,
   ListTree,
   Plus,
-  Rows3,
   Tags,
   Undo2,
 } from 'lucide-react-native';
@@ -28,30 +27,31 @@ import {
   parsePeriod,
   periodKey,
   periodLabel,
+  periodOfDay,
+  periodRange,
   progressOf,
   restoreRemoved,
+  shiftPeriod,
   sortPlans,
   stepsOf,
   tintOf,
   yearWeeks,
   defaultYear,
   SHORT_MONTHS,
-  type PaceState,
 } from './roadmap';
-import { lastRemoval, shownYear, useLastRemoval, useShownYear } from './roadmap-store';
+import {
+  lastRemoval,
+  shownYear,
+  useLastRemoval,
+  useShownYear,
+  useZoom,
+  zoom,
+  zoomTo,
+  type Zoom,
+} from './roadmap-store';
+import { MonthView, QuarterView, WeekView } from './roadmap-zoom';
+import { Checklist, Dot, MiniBar, PaceBadge, PlanLine, percent, type Value } from './roadmap-parts';
 import { Btn, Caption, Card, Col, Display, IconBtn, Press, Row, Txt, styles, useApp } from './ui';
-
-type Value = (plan: RoadmapPlan) => number;
-const percent = (n: number) => `${Math.round(n * 100)}%`;
-const paceText: Record<PaceState, string> = {
-  upcoming: 'Upcoming',
-  'on track': 'On track',
-  behind: 'Behind',
-  ahead: 'Ahead',
-  ended: 'Ended',
-  done: 'Done',
-  dropped: 'Dropped',
-};
 
 function useCategories() {
   const { db } = useApp();
@@ -61,105 +61,88 @@ function useCategories() {
   );
 }
 
-export function Dot({ category, size = 9 }: { category?: Category; size?: number }) {
-  const { c } = useApp();
-  return (
-    <View
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size,
-        backgroundColor: tintOf(category?.tint, c.night).edge,
-      }}
-    />
-  );
-}
-
-export function PaceBadge({ state }: { state: PaceState }) {
-  const { c } = useApp();
-  const [bg, fg] =
-    state === 'behind'
-      ? [c.rose, c.red]
-      : state === 'ahead'
-        ? [c.sky, c.blue]
-        : state === 'on track' || state === 'done'
-          ? [c.mint, c.accent]
-          : [c.wash, c.sub];
-  return (
-    <View
-      style={{ backgroundColor: bg, borderRadius: 20, paddingHorizontal: 8, paddingVertical: 2 }}
-    >
-      <Txt size={11} w={2} color={fg}>
-        {paceText[state]}
-      </Txt>
-    </View>
-  );
-}
-
-export function MiniBar({
-  value,
-  color,
-  width = 64,
-}: {
-  value: number;
-  color: string;
-  width?: number;
-}) {
-  const { c } = useApp();
-  return (
-    <View
-      style={{ width, height: 5, borderRadius: 5, backgroundColor: c.wash, overflow: 'hidden' }}
-    >
-      <View
-        style={{
-          width: `${Math.round(value * 100)}%`,
-          height: 5,
-          borderRadius: 5,
-          backgroundColor: color,
-        }}
-      />
-    </View>
-  );
-}
-
 export default function Roadmap() {
   const { db, c, today, mobile, open } = useApp();
   const chosen = useShownYear();
+  const { view, period: zoomed } = useZoom();
   const year = chosen ?? defaultYear(db, today);
-  const [view, setView] = useState<'Timeline' | 'Outline'>('Timeline');
   const [focus, setFocus] = useState('all');
   const categories = useCategories();
   const value = useMemo(() => progressOf(db, today), [db, today]);
   const shown = focus === 'all' ? categories : categories.filter((cat) => cat.id === focus);
   const inYear = db.plans.filter((p) => parsePeriod(p.period)?.year === year);
-  const thisYear = Number(today.slice(0, 4));
+  const level: RoadmapLevel =
+    view === 'Quarter' ? 'quarter' : view === 'Month' ? 'month' : view === 'Week' ? 'week' : 'year';
+  // The focused period: the one chosen, else the one holding today, else the first of the year.
+  const around = periodOfDay(level, today);
+  const period =
+    level === 'year'
+      ? `${year}`
+      : zoomed && parsePeriod(zoomed)?.level === level
+        ? zoomed
+        : parsePeriod(around)?.year === year
+          ? around
+          : periodKey(level, year, 1);
+  const step = (delta: number) =>
+    level === 'year' ? shownYear.set(year + delta) : zoomTo(view, shiftPeriod(period, delta));
+  const onToday = period === (level === 'year' ? today.slice(0, 4) : around);
+  const title =
+    level === 'year'
+      ? `${year}`
+      : level === 'month'
+        ? periodLabel(period, 'long')
+        : `${periodLabel(period, 'long')}, ${parsePeriod(period)!.year}`;
+  const progressFor = (category: Category) => {
+    if (level === 'year') return categoryProgress(db, category.id, year, value);
+    const here = db.plans.filter(
+      (p) => p.category === category.id && p.period === period && p.status !== 'dropped',
+    );
+    return here.length ? here.reduce((n, p) => n + value(p), 0) / here.length : null;
+  };
   return (
     <Col gap={mobile ? 14 : 16}>
       <Row gap={10} style={{ flexWrap: 'wrap' }}>
         <Row gap={2}>
           <IconBtn
             icon={ChevronLeft}
-            label="Previous year"
+            label={`Previous ${level}`}
             size={18}
             box={34}
-            onPress={() => shownYear.set(year - 1)}
+            onPress={() => step(-1)}
           />
-          <Display size={mobile ? 28 : 32} style={{ minWidth: 66, textAlign: 'center' }}>
-            {year}
-          </Display>
+          {level === 'year' ? (
+            <Display size={mobile ? 28 : 32} style={{ minWidth: 66, textAlign: 'center' }}>
+              {title}
+            </Display>
+          ) : (
+            <Txt
+              size={mobile ? 17 : 20}
+              w={3}
+              style={{ textAlign: 'center', paddingHorizontal: 4 }}
+            >
+              {title}
+            </Txt>
+          )}
           <IconBtn
             icon={ChevronRight}
-            label="Next year"
+            label={`Next ${level}`}
             size={18}
             box={34}
-            onPress={() => shownYear.set(year + 1)}
+            onPress={() => step(1)}
           />
         </Row>
-        {year !== thisYear && (
-          <Btn small tone="line" title="This year" onPress={() => shownYear.set(thisYear)} />
+        {!onToday && (
+          <Btn
+            small
+            tone="line"
+            title={`This ${level}`}
+            onPress={() =>
+              level === 'year' ? shownYear.set(Number(today.slice(0, 4))) : zoomTo(view, around)
+            }
+          />
         )}
         <View style={{ flex: 1 }} />
-        <Segmented value={view} onPick={setView} />
+        <Segmented value={view} onPick={(next) => zoom.set({ view: next, period: null })} />
         {mobile ? (
           <IconBtn
             icon={Tags}
@@ -178,16 +161,21 @@ export default function Roadmap() {
           />
         )}
       </Row>
-      <YearProgress year={year} />
+      <PeriodProgress period={period} />
       <CategoryChips
         categories={categories}
         focus={focus}
         setFocus={setFocus}
-        year={year}
-        value={value}
+        progressFor={progressFor}
       />
       <UndoBar />
-      {!inYear.length ? (
+      {view === 'Quarter' ? (
+        <QuarterView period={period} categories={shown} value={value} />
+      ) : view === 'Month' ? (
+        <MonthView period={period} categories={shown} value={value} />
+      ) : view === 'Week' ? (
+        <WeekView period={period} categories={shown} value={value} />
+      ) : !inYear.length ? (
         <EmptyYear year={year} categories={shown.length ? shown : categories} />
       ) : view === 'Outline' ? (
         <Outline year={year} categories={shown} value={value} />
@@ -196,29 +184,26 @@ export default function Roadmap() {
       ) : (
         <Timeline year={year} categories={shown} value={value} />
       )}
-      <ThisWeek year={year} categories={shown} value={value} />
+      {(view === 'Year' || view === 'Outline') && (
+        <ThisWeek year={year} categories={shown} value={value} />
+      )}
       {!!inYear.length && (
         <Txt size={12} color={c.faint}>
           Weeks run Monday to Sunday and belong to the month that holds their Thursday. Progress
           rolls up from week checklists; a plan can instead follow a number you track or a SPARK
-          goal.
+          goal. Tap a quarter, month or week label to zoom in.
         </Txt>
       )}
     </Col>
   );
 }
 
-function Segmented({
-  value,
-  onPick,
-}: {
-  value: 'Timeline' | 'Outline';
-  onPick: (next: 'Timeline' | 'Outline') => void;
-}) {
-  const { c } = useApp();
+const ZOOMS: Zoom[] = ['Year', 'Quarter', 'Month', 'Week', 'Outline'];
+function Segmented({ value, onPick }: { value: Zoom; onPick: (next: Zoom) => void }) {
+  const { c, mobile } = useApp();
   return (
     <Row
-      gap={3}
+      gap={2}
       style={{
         padding: 3,
         borderRadius: 12,
@@ -227,8 +212,7 @@ function Segmented({
         borderColor: c.edge,
       }}
     >
-      {(['Timeline', 'Outline'] as const).map((option) => {
-        const Icon = option === 'Timeline' ? Rows3 : ListTree;
+      {ZOOMS.map((option) => {
         const selected = option === value;
         return (
           <Press
@@ -237,15 +221,15 @@ function Segmented({
             onPress={() => onPick(option)}
             hover={selected ? undefined : c.hover}
             style={{
-              paddingHorizontal: 11,
+              paddingHorizontal: mobile ? 8 : 11,
               paddingVertical: 6,
               borderRadius: 9,
               backgroundColor: selected ? c.mint : undefined,
             }}
           >
-            <Row gap={6}>
-              <Icon size={14} color={selected ? c.accent : c.sub} />
-              <Txt size={13} w={2} color={selected ? c.accent : c.sub}>
+            <Row gap={5}>
+              {option === 'Outline' && <ListTree size={14} color={selected ? c.accent : c.sub} />}
+              <Txt size={mobile ? 12 : 13} w={2} color={selected ? c.accent : c.sub}>
                 {option}
               </Txt>
             </Row>
@@ -256,28 +240,37 @@ function Segmented({
   );
 }
 
-function YearProgress({ year }: { year: number }) {
+function PeriodProgress({ period }: { period: string }) {
   const { c, today } = useApp();
-  const start = `${year}-01-01`;
-  const end = `${year}-12-31`;
+  const p = parsePeriod(period)!;
+  const { start, end } = periodRange(period);
   const days = (a: string, b: string) =>
     Math.round((localDate(b).getTime() - localDate(a).getTime()) / 86_400_000);
   const total = days(start, end) + 1;
-  const weeks = yearWeeks(year).length;
-  const now = isoWeek(today);
+  const name = p.level === 'year' ? `${p.year}` : periodLabel(period);
   let line: string;
   let fraction: number;
   if (today < start) {
     fraction = 0;
     const left = days(today, start);
-    line = `Starts in ${left} day${left === 1 ? '' : 's'} · ${weeks} weeks to plan`;
+    line =
+      p.level === 'year'
+        ? `Starts in ${left} day${left === 1 ? '' : 's'} · ${yearWeeks(p.year).length} weeks to plan`
+        : `${name} starts in ${left} day${left === 1 ? '' : 's'}`;
   } else if (today > end) {
     fraction = 1;
-    line = `${year} is complete`;
+    line = `${name} is complete`;
   } else {
-    fraction = (days(start, today) + 1) / total;
-    const week = now.year === year ? now.week : now.year < year ? 1 : weeks;
-    line = `Week ${week} of ${weeks} · ${percent(fraction)} of the year gone · ${total - days(start, today) - 1} days left`;
+    const gone = days(start, today) + 1;
+    fraction = gone / total;
+    const left = total - gone;
+    const now = isoWeek(today);
+    line =
+      p.level === 'year'
+        ? `Week ${now.year === p.year ? now.week : 1} of ${yearWeeks(p.year).length} · ${percent(fraction)} of the year gone · ${left} days left`
+        : p.level === 'week'
+          ? `Day ${gone} of 7 · ${left} day${left === 1 ? '' : 's'} left this week`
+          : `${percent(fraction)} of ${name} gone · ${left} day${left === 1 ? '' : 's'} left`;
   }
   return (
     <Col gap={7}>
@@ -302,16 +295,14 @@ function CategoryChips({
   categories,
   focus,
   setFocus,
-  year,
-  value,
+  progressFor,
 }: {
   categories: Category[];
   focus: string;
   setFocus: (id: string) => void;
-  year: number;
-  value: Value;
+  progressFor: (category: Category) => number | null;
 }) {
-  const { c, db } = useApp();
+  const { c } = useApp();
   return (
     <Row gap={8} style={{ flexWrap: 'wrap' }}>
       <Press
@@ -334,7 +325,7 @@ function CategoryChips({
       {categories.map((category) => {
         const tint = tintOf(category.tint, c.night);
         const selected = focus === category.id;
-        const progress = categoryProgress(db, category.id, year, value);
+        const progress = progressFor(category);
         return (
           <Press
             key={category.id}
@@ -474,57 +465,62 @@ function Timeline({
           <>
             <View style={{ height: 18, marginLeft: LABEL }}>
               {quarters.map((q) => (
-                <Txt
+                <Press
                   key={q.quarter}
-                  size={11}
-                  w={3}
-                  color={c.sub}
-                  lines={1}
+                  label={`Zoom to ${periodLabel(`${year}-Q${q.quarter}`, 'long')}`}
+                  onPress={() => zoomTo('Quarter', periodKey('quarter', year, q.quarter))}
                   style={{
                     position: 'absolute',
                     left: q.first * cell + 4,
                     width: q.count * cell - 8,
-                    letterSpacing: 0.6,
                   }}
                 >
-                  {periodLabel(`${year}-Q${q.quarter}`, 'long').toUpperCase()}
-                </Txt>
+                  <Txt size={11} w={3} color={c.sub} lines={1} style={{ letterSpacing: 0.6 }}>
+                    {periodLabel(`${year}-Q${q.quarter}`, 'long').toUpperCase()}
+                  </Txt>
+                </Press>
               ))}
             </View>
             <View style={{ height: 20, marginLeft: LABEL }}>
               {months.map((m) => (
-                <Txt
+                <Press
                   key={m.month}
-                  size={12}
-                  w={m.month === currentMonth ? 3 : 1}
-                  color={m.month === currentMonth ? c.rust : c.sub}
-                  lines={1}
+                  label={`Zoom to ${periodLabel(periodKey('month', year, m.month), 'long')}`}
+                  onPress={() => zoomTo('Month', periodKey('month', year, m.month))}
                   style={{
                     position: 'absolute',
                     left: m.first * cell + 4,
                     width: m.count * cell - 6,
                   }}
                 >
-                  {m.name}
-                </Txt>
+                  <Txt
+                    size={12}
+                    w={m.month === currentMonth ? 3 : 1}
+                    color={m.month === currentMonth ? c.rust : c.sub}
+                    lines={1}
+                  >
+                    {m.name}
+                  </Txt>
+                </Press>
               ))}
             </View>
             <View style={{ height: 16, marginLeft: LABEL }}>
               {weeks.map((w) => (
-                <Txt
+                <Press
                   key={w.week}
-                  size={9}
-                  w={now.year === year && now.week === w.week ? 3 : 0}
-                  color={now.year === year && now.week === w.week ? c.rust : c.faint}
-                  style={{
-                    position: 'absolute',
-                    left: (w.week - 1) * cell,
-                    width: cell,
-                    textAlign: 'center',
-                  }}
+                  label={`Zoom to ${periodLabel(w.key, 'long')}`}
+                  onPress={() => zoomTo('Week', w.key)}
+                  style={{ position: 'absolute', left: (w.week - 1) * cell, width: cell }}
                 >
-                  {w.week}
-                </Txt>
+                  <Txt
+                    size={9}
+                    w={now.year === year && now.week === w.week ? 3 : 0}
+                    color={now.year === year && now.week === w.week ? c.rust : c.faint}
+                    style={{ textAlign: 'center' }}
+                  >
+                    {w.week}
+                  </Txt>
+                </Press>
               ))}
             </View>
             {categories.map((category) => (
@@ -897,7 +893,12 @@ function Glance({
                   style={{ borderTopWidth: 1, borderColor: c.rule, paddingTop: 10 }}
                 >
                   <Row gap={8}>
-                    <Caption>{periodLabel(quarterKey, 'long')}</Caption>
+                    <Press
+                      label={`Zoom to ${periodLabel(quarterKey, 'long')}`}
+                      onPress={() => zoomTo('Quarter', quarterKey)}
+                    >
+                      <Caption>{periodLabel(quarterKey, 'long')}</Caption>
+                    </Press>
                     <View style={{ flex: 1 }} />
                     {!at(quarterKey).length && (
                       <Press
@@ -924,9 +925,15 @@ function Glance({
                     const plan = at(monthKey)[0];
                     return (
                       <Row key={month} gap={8} style={{ minHeight: 30 }}>
-                        <Txt size={12} w={2} color={c.sub} style={{ width: 30 }}>
-                          {SHORT_MONTHS[month - 1]}
-                        </Txt>
+                        <Press
+                          label={`Zoom to ${periodLabel(monthKey, 'long')}`}
+                          onPress={() => zoomTo('Month', monthKey)}
+                          style={{ width: 30 }}
+                        >
+                          <Txt size={12} w={2} color={c.sub}>
+                            {SHORT_MONTHS[month - 1]}
+                          </Txt>
+                        </Press>
                         <Press
                           label={
                             plan
@@ -1031,32 +1038,6 @@ function Glance({
         );
       })}
     </Col>
-  );
-}
-
-function PlanLine({
-  plan,
-  value,
-  tintEdge,
-}: {
-  plan: RoadmapPlan;
-  value: number;
-  tintEdge: string;
-}) {
-  const { c, open, today } = useApp();
-  return (
-    <Press label={`Open plan ${plan.title}`} onPress={() => open({ kind: 'plan', id: plan.id })}>
-      <Row gap={8}>
-        <Txt w={3} size={14} lines={2} style={styles.flex}>
-          {plan.title}
-        </Txt>
-        <MiniBar value={value} color={tintEdge} width={56} />
-        <Txt size={12} w={2} color={c.sub}>
-          {percent(value)}
-        </Txt>
-        <PaceBadge state={paceOf(plan, value, today).state} />
-      </Row>
-    </Press>
   );
 }
 
@@ -1206,113 +1187,6 @@ function OutlineRow({
         kids.map((kid) => (
           <OutlineRow key={kid.id} plan={kid} depth={depth + 1} value={value} category={category} />
         ))}
-    </Col>
-  );
-}
-
-// Tick items straight from the roadmap; progress everywhere updates at once.
-export function Checklist({
-  plan,
-  indent = 0,
-  quickAdd = false,
-}: {
-  plan: RoadmapPlan;
-  indent?: number;
-  quickAdd?: boolean;
-}) {
-  const { c, db, change } = useApp();
-  const items = stepsOf(db, plan.id);
-  const [draft, setDraft] = useState('');
-  const toggle = (id: string) =>
-    change((s) => ({
-      ...s,
-      steps: s.steps.map((x) => (x.id === id ? { ...x, done: !x.done } : x)),
-    }));
-  const add = () => {
-    const words = draft.trim();
-    if (!words) return;
-    change((s) => ({
-      ...s,
-      steps: [
-        ...s.steps,
-        {
-          id: key(),
-          plan: plan.id,
-          text: words.slice(0, 300),
-          done: false,
-          order: Math.max(-1, ...s.steps.filter((x) => x.plan === plan.id).map((x) => x.order)) + 1,
-        },
-      ],
-    }));
-    setDraft('');
-  };
-  return (
-    <Col gap={2} style={{ marginLeft: indent }}>
-      {items.map((item) => (
-        <Press
-          key={item.id}
-          label={`${item.done ? 'Undo' : 'Complete'} ${item.text}`}
-          onPress={() => toggle(item.id)}
-        >
-          <Row gap={9} style={{ minHeight: 30 }}>
-            <View
-              style={[
-                styles.center,
-                {
-                  width: 18,
-                  height: 18,
-                  borderRadius: 6,
-                  borderWidth: 1.5,
-                  borderColor: item.done ? c.accent : c.faint,
-                  backgroundColor: item.done ? c.accent : 'transparent',
-                },
-              ]}
-            >
-              {item.done && <Check size={12} color={c.onSolid} strokeWidth={3} />}
-            </View>
-            <Txt
-              size={13}
-              color={item.done ? c.sub : c.ink}
-              style={[styles.flex, item.done ? { textDecorationLine: 'line-through' } : null]}
-            >
-              {item.text}
-            </Txt>
-          </Row>
-        </Press>
-      ))}
-      {quickAdd && (
-        <Row gap={8} style={{ marginTop: 4 }}>
-          <TextInput
-            accessibilityLabel={`Add an item to ${plan.title}`}
-            value={draft}
-            onChangeText={setDraft}
-            onSubmitEditing={add}
-            placeholder="Add an item"
-            placeholderTextColor={c.faint}
-            maxLength={300}
-            style={{
-              flex: 1,
-              color: c.ink,
-              backgroundColor: c.chip,
-              borderWidth: 1,
-              borderColor: c.edge,
-              borderRadius: 9,
-              paddingHorizontal: 11,
-              paddingVertical: 8,
-              fontSize: 13,
-              fontFamily: 'DMRegular',
-            }}
-          />
-          <Btn
-            small
-            tone="soft"
-            icon={Plus}
-            title="Add"
-            label={`Add item to ${plan.title}`}
-            onPress={add}
-          />
-        </Row>
-      )}
     </Col>
   );
 }

@@ -94,10 +94,17 @@ The **Roadmap** tab plans a year top-down and tracks it bottom-up: year → quar
 - A deleted plan can be **undone** for a few seconds.
 - **Progress:** week checklists roll up into months, quarters, years and category totals. A plan can instead follow a number you track or a SPARK goal.
 - **On track / behind / ahead** compares progress with how much of the period has passed.
+- **Zoom:** Year, Quarter, Month, Week or Outline (or tap a quarter, month or week label on the timeline).
+- **Week view:**
+  - give each checklist item a day with one tap;
+  - open an item to **add it to the calendar** as a timed block (it shows in Plan and Today);
+  - when every block for an item is finished, the item ticks itself.
+- **Weekly review** (Week view, or the Today card on your review day): carry over, finish or drop each unfinished item; set next week's focus per category; add one private journal line.
+- The **Today** screen shows a "Roadmap · this week" card with today's items.
 - Weeks run Monday to Sunday (ISO). Each week belongs to the month holding its Thursday, so 2027 has 52 weeks and W1 is 4–10 January.
-- Roadmap data syncs like everything else. Adding it moved the workspace to version 2.
-  - Version 1 data upgrades automatically.
-  - Once a device saves version 2, the server refuses saves from an out-of-date copy of the app, so it can't strip roadmap rows. Reloading that copy fixes it.
+- Roadmap data syncs like everything else. The workspace format is now version 3 (2 added the roadmap, 3 links calendar blocks to items).
+  - Older data upgrades automatically.
+  - Once a device saves a newer version, the server refuses saves from an out-of-date copy of the app, so it can't strip what it doesn't know. Reloading that copy fixes it.
 
 ## Recommendation engine
 

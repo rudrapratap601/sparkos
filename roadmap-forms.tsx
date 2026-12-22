@@ -6,6 +6,7 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
+  CalendarPlus,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -13,9 +14,13 @@ import {
   Trash2,
 } from 'lucide-react-native';
 import {
+  clock,
+  hourMinute,
   isoWeek,
   isoWeekStart,
   key,
+  localDate,
+  parseTime,
   shift,
   type PlanStep,
   type RoadmapLevel,
@@ -25,7 +30,9 @@ import {
   above,
   below,
   blankPlan,
+  blocksOf,
   breakDown,
+  closeWeek,
   childPeriods,
   childPlans,
   defaultYear,
@@ -42,13 +49,18 @@ import {
   progressOf,
   removePlan,
   roadmapProblems,
+  scheduleItem,
+  shiftWeek,
   stepsOf,
   tintNames,
   tintOf,
+  weekDays,
+  weekItems,
   SHORT_MONTHS,
+  type ReviewChoice,
 } from './roadmap';
 import { lastRemoval, shownYear } from './roadmap-store';
-import { Dot, MiniBar, PaceBadge } from './roadmap-view';
+import { Dot, MiniBar, PaceBadge } from './roadmap-parts';
 import {
   Btn,
   Caption,
@@ -939,5 +951,291 @@ function NameField({ name, onCommit }: { name: string; onCommit: (next: string) 
         fontFamily: 'DMMedium',
       }}
     />
+  );
+}
+
+const dayName = (day: string) =>
+  localDate(day).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
+
+// One checklist item: its text, its day, and timed blocks on the calendar.
+export function ItemForm({ id }: Dialog) {
+  const { db, c, change, close, notify } = useApp();
+  const step = db.steps.find((s) => s.id === id);
+  const plan = db.plans.find((p) => p.id === step?.plan);
+  const [words, setWords] = useState(step?.text ?? '');
+  const [day, setDay] = useState<string | undefined>(step?.day);
+  const [done, setDone] = useState(!!step?.done);
+  const [time, setTime] = useState(() =>
+    hourMinute(Math.min(db.bed - 60, Math.max(db.wake + 60, 1080))),
+  );
+  const [minutes, setMinutes] = useState(String(step?.minutes ?? 45));
+  const [error, warn] = useState('');
+  const [confirming, confirm] = useState(false);
+  if (!step || !plan) return <Hint>This item no longer exists.</Hint>;
+  const category = db.categories.find((k) => k.id === plan.category);
+  const days = weekDays(plan.period);
+  const blocks = blocksOf(db, step.id);
+  const edit = (s: typeof db) => ({
+    ...s,
+    steps: s.steps.map((x) =>
+      x.id === step.id ? { ...x, text: words.trim().slice(0, 300) || x.text, day, done } : x,
+    ),
+  });
+  const save = () => {
+    if (!words.trim()) return warn('Write the item.');
+    change(edit);
+    close();
+    notify('Item saved');
+  };
+  const schedule = () => {
+    if (!words.trim()) return warn('Write the item.');
+    if (!day) return warn('Choose a day first.');
+    const start = parseTime(time);
+    if (start < 0) return warn('Use a 24-hour start time such as 18:30.');
+    const length = Number(minutes);
+    if (!Number.isInteger(length) || length < 5 || length > 600)
+      return warn('Choose between 5 and 600 minutes.');
+    const block = key();
+    const trial = scheduleItem(
+      edit(db),
+      step.id,
+      { day, time: start, minutes: length },
+      () => block,
+    );
+    if (trial.error) return warn(trial.error);
+    change((s) => {
+      const result = scheduleItem(
+        edit(s),
+        step.id,
+        { day, time: start, minutes: length },
+        () => block,
+      );
+      return result.error ? s : result.db;
+    });
+    close();
+    notify(`Added to your calendar · ${dayName(day)}, ${clock(start)}`);
+  };
+  const remove = () => {
+    if (!confirming) return confirm(true);
+    change((s) => ({
+      ...s,
+      steps: s.steps.filter((x) => x.id !== step.id),
+      tasks: s.tasks.map((t) => (t.item === step.id ? { ...t, item: undefined } : t)),
+    }));
+    close();
+    notify('Item deleted · its calendar blocks stay');
+  };
+  return (
+    <>
+      <Row gap={8}>
+        <Dot category={category} />
+        <Hint>
+          {category?.name} · {plan.title} · {periodLabel(plan.period, 'long')}
+        </Hint>
+      </Row>
+      <Field label="Item" value={words} onChangeText={setWords} maxLength={300} />
+      <Col gap={8}>
+        <Caption>Day</Caption>
+        <Row gap={6} style={{ flexWrap: 'wrap' }}>
+          <Chip label="No day" selected={!day} onPress={() => setDay(undefined)}>
+            <Txt size={13} w={2} color={!day ? c.accent : c.sub}>
+              No day
+            </Txt>
+          </Chip>
+          {days.map((d) => (
+            <Chip
+              key={d}
+              label={`Day ${dayName(d)}`}
+              selected={day === d}
+              onPress={() => setDay(d)}
+            >
+              <Txt size={13} w={2} color={day === d ? c.accent : c.sub}>
+                {dayName(d)}
+              </Txt>
+            </Chip>
+          ))}
+        </Row>
+      </Col>
+      <Choices
+        options={['Open', 'Done'] as const}
+        value={done ? 'Done' : 'Open'}
+        onPick={(choice) => setDone(choice === 'Done')}
+      />
+      <Btn title="Save item" onPress={save} />
+      <Line />
+      <Caption>Calendar</Caption>
+      {blocks.map((b) => (
+        <Row key={b.id} gap={8}>
+          <Txt size={13} w={2} style={styles.flex}>
+            {dayName(b.day)} · {clock(b.time)} – {clock(b.time + b.minutes)}
+          </Txt>
+          {b.done ? (
+            <Check size={16} color={c.accent} />
+          ) : (
+            <Btn
+              small
+              tone="text"
+              title="Remove"
+              label={`Remove block on ${dayName(b.day)}`}
+              onPress={() => change((s) => ({ ...s, tasks: s.tasks.filter((t) => t.id !== b.id) }))}
+            />
+          )}
+        </Row>
+      ))}
+      <Pair>
+        <Field label="Start · 24h" value={time} onChangeText={setTime} placeholder="18:30" />
+        <Field
+          label="Minutes"
+          value={minutes}
+          onChangeText={setMinutes}
+          keyboardType="number-pad"
+        />
+      </Pair>
+      <Hint>
+        Adds a timed block on the chosen day in Plan and Today. When every block for this item is
+        finished, the item ticks itself.
+      </Hint>
+      <Btn tone="soft" icon={CalendarPlus} title="Add to calendar" onPress={schedule} />
+      <Warning text={error} />
+      <Btn
+        tone={confirming ? 'danger' : 'text'}
+        icon={Trash2}
+        title={confirming ? 'Confirm delete item' : 'Delete item'}
+        onPress={remove}
+      />
+    </>
+  );
+}
+
+const choiceLabels: Record<ReviewChoice, 'Carry over' | 'Done' | 'Drop'> = {
+  carry: 'Carry over',
+  done: 'Done',
+  drop: 'Drop',
+};
+
+// Sunday review: settle this week's open items and set up next week, in one pass.
+export function WeekReviewForm({ period }: Dialog) {
+  const { db, c, today, change, close, notify } = useApp();
+  const week = period ?? periodOfDay('week', today);
+  const next = shiftWeek(week, 1);
+  const all = weekItems(db, week);
+  const unfinished = all.filter((x) => !x.step.done);
+  const [choices, setChoices] = useState<Record<string, ReviewChoice>>({});
+  const [titles, setTitles] = useState<Record<string, string>>({});
+  const [note, setNote] = useState('');
+  const value = progressOf(db, today);
+  const categories = [...db.categories]
+    .filter((k) => !k.archived)
+    .sort((a, b) => a.order - b.order);
+  const plans = db.plans.filter(
+    (p) => p.level === 'week' && p.period === week && p.status !== 'dropped',
+  );
+  const save = () => {
+    change((s) => {
+      let result = closeWeek(s, week, choices, titles, key);
+      const line = note.trim();
+      if (line)
+        result = {
+          ...result,
+          reflections: {
+            ...result.reflections,
+            [today]: [s.reflections[today], `Weekly review (${periodLabel(week)}): ${line}`]
+              .filter(Boolean)
+              .join('\n\n')
+              .slice(0, 10000),
+          },
+        };
+      return result;
+    });
+    close();
+    notify(`${periodLabel(week)} closed · ${periodLabel(next)} is ready`);
+  };
+  return (
+    <>
+      <Txt size={15} w={3}>
+        {periodLabel(week, 'long')} · {all.length - unfinished.length} of {all.length} items done
+      </Txt>
+      {plans.map((plan) => {
+        const category = db.categories.find((k) => k.id === plan.category);
+        return (
+          <Row key={plan.id} gap={8}>
+            <Dot category={category} />
+            <Txt size={13} w={2} style={styles.flex}>
+              {plan.title}
+            </Txt>
+            <MiniBar value={value(plan)} color={tintOf(category?.tint, c.night).edge} width={70} />
+            <Txt size={12} color={c.sub}>
+              {Math.round(value(plan) * 100)}%
+            </Txt>
+          </Row>
+        );
+      })}
+      {unfinished.length > 0 && (
+        <Col gap={10}>
+          <Line />
+          <Caption>Unfinished items</Caption>
+          <Hint>Carry them into next week, mark them done, or let them go.</Hint>
+          {unfinished.map((x) => (
+            <Col key={x.step.id} gap={6}>
+              <Row gap={8}>
+                <Dot category={db.categories.find((k) => k.id === x.plan.category)} />
+                <Txt size={14} style={styles.flex}>
+                  {x.step.text}
+                </Txt>
+              </Row>
+              <Choices
+                options={['Carry over', 'Done', 'Drop'] as const}
+                value={choiceLabels[choices[x.step.id] ?? 'carry']}
+                onPick={(choice) =>
+                  setChoices((all) => ({
+                    ...all,
+                    [x.step.id]: choice === 'Done' ? 'done' : choice === 'Drop' ? 'drop' : 'carry',
+                  }))
+                }
+              />
+            </Col>
+          ))}
+        </Col>
+      )}
+      <Line />
+      <Caption>{`Next week · ${periodLabel(next, 'long')}`}</Caption>
+      {categories.map((category) => {
+        const planned = db.plans.find(
+          (p) =>
+            p.level === 'week' &&
+            p.period === next &&
+            p.category === category.id &&
+            p.status !== 'dropped',
+        );
+        if (planned)
+          return (
+            <Row key={category.id} gap={8}>
+              <Dot category={category} />
+              <Txt size={13} style={styles.flex}>
+                {category.name}: {planned.title}
+              </Txt>
+              <Check size={15} color={c.accent} />
+            </Row>
+          );
+        const month = parentOptions(db, 'week', next, category.id)[0];
+        return (
+          <Field
+            key={category.id}
+            label={`${category.name} next week`}
+            placeholder={month ? `Towards: ${month.title}` : 'Next week’s focus (optional)'}
+            value={titles[category.id] ?? ''}
+            onChangeText={(text) => setTitles((all) => ({ ...all, [category.id]: text }))}
+          />
+        );
+      })}
+      <Field
+        label="One line for your journal (private)"
+        placeholder="What worked this week? What will you change?"
+        value={note}
+        onChangeText={setNote}
+        multiline
+      />
+      <Btn title="Close the week" onPress={save} />
+    </>
   );
 }

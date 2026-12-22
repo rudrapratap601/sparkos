@@ -1,6 +1,7 @@
 import { SessionTools } from './flow';
 import { HabitsMini } from './widgets';
 import { Splash, settleSplash } from './splash';
+import { linkItems } from './roadmap';
 import React, {
   useCallback,
   useEffect,
@@ -1130,7 +1131,8 @@ function WorkspaceApp(boot: Boot) {
         pin,
         setPin,
         mode,
-        change,
+        // Every edit passes through here, so finishing a calendar block ticks its roadmap item.
+        change: (apply) => change((s) => linkItems(s, apply(s))),
         tab,
         navigate,
         setDay: (d) => selectDay(d === today ? null : d),

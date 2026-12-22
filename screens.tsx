@@ -4,6 +4,7 @@ import { netFocus, focusStreak } from './insights';
 import { Coach } from './coach';
 import CalendarBoard from './calendar';
 import Roadmap from './roadmap-view';
+import { RoadmapToday } from './roadmap-zoom';
 import { useState } from 'react';
 import { Image, View, StyleSheet, useWindowDimensions } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -860,6 +861,7 @@ function Today() {
         {evening && <Reflection />}
         {weekly && <Experiment />}
         <Brief />
+        <RoadmapToday />
         <HabitWidget />
         <ClockQuote />
         <WeekCard />
@@ -895,6 +897,7 @@ function Today() {
         </Col>
         <Col flex={1} gap={20} style={{ minWidth: 273 }}>
           <Brief />
+          <RoadmapToday />
           <ClockQuote />
           <HabitWidget />
           <FocusToday />

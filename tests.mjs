@@ -558,3 +558,43 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
     );
   }
 }
+
+if (process.env.SPARK_BROWSER_TEST === '1') {
+  const { chromium } = await import('playwright-core');
+  test('roadmap week: schedule an item, finish its calendar block, then close the week', { timeout: 60000 }, async () => {
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    try {
+      const page = await (await browser.newContext({ viewport: { width: 1440, height: 950 } })).newPage();
+      page.setDefaultTimeout(6000);
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      const click = (name) => press(page, name);
+      const field = (label) => page.getByLabel(label, { exact: true }).first();
+      const today = new Date().toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
+      await page.goto('http://127.0.0.1:4381/');
+      await click('Roadmap');
+      await click('Week view');
+      await click('Edit item API tests');
+      await click(`Day ${today}`);
+      await field('Start · 24h').fill('21:00');
+      await field('Minutes').fill('30');
+      await click('Add to calendar');
+      await page.getByText(/Added to your calendar/).first().waitFor();
+      // The block is an ordinary activity on Today; finishing it ticks the roadmap item.
+      await click('Today');
+      await click('Complete API tests');
+      await click('Roadmap');
+      await page.getByRole('button', { name: 'Undo API tests', exact: true }).first().waitFor();
+      await click('Weekly review');
+      await field('Engineering next week').fill('Deploy and test');
+      await click('Close the week');
+      await page.getByText(/closed · W\d+ is ready/).first().waitFor();
+      await click('Next week');
+      await page.getByRole('button', { name: 'Open plan Deploy and test', exact: true }).first().waitFor();
+      await page.getByRole('button', { name: 'Edit item JWT sign-in', exact: true }).first().waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+}
