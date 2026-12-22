@@ -44,6 +44,7 @@ import {
   CalendarPlus,
   Flame,
   PanelLeft,
+  Route,
   NotebookPen,
   ChevronsUpDown,
   Search,
@@ -93,6 +94,7 @@ import Dialogs from './dialogs';
 const sections: [Tab, LucideIcon][] = [
   ['Today', House],
   ['Plan', CalendarDays],
+  ['Roadmap', Route],
   ['Goals', Target],
   ['Track', Activity],
   ['Review', ChartColumn],
@@ -174,7 +176,9 @@ function Nav() {
           </Press>
         );
       })}
-      {/* StudyOS is a separate app: this tab opens it in a new browser tab. */}
+      {/* StudyOS is a separate app: this tab opens it in a new browser tab. On phones the six
+          SPARK tabs fill the bar, so StudyOS moves to the top bar instead. */}
+      {!mobile && (
       <Press
         label="Open StudyOS in a new tab"
         onPress={() => {
@@ -210,6 +214,7 @@ function Nav() {
         )}
         {!compact && !mobile && <ArrowUpRight size={14} color={c.faint} />}
       </Press>
+      )}
     </View>
   );
 }
@@ -415,7 +420,8 @@ function Ambient() {
   );
 }
 function Toolbar({ collapse, collapsed }: { collapse: () => void; collapsed: boolean }) {
-  const { c, db, change, today, tab, mobile, compact, open, mode, pin, popup, navigate } = useApp();
+  const { c, db, change, today, tab, mobile, compact, open, mode, pin, popup, navigate, notify } =
+    useApp();
   const { width } = useWindowDimensions();
   const streak = React.useMemo(() => focusStreak(db, today), [db.sessions, today]);
   useEffect(() => {
@@ -485,6 +491,18 @@ function Toolbar({ collapse, collapsed }: { collapse: () => void; collapsed: boo
             </Txt>
             <ChevronDown size={13} color={c.faint} />
           </Row>
+        </Press>
+      )}
+      {mobile && (
+        <Press
+          label="Open StudyOS in a new tab"
+          onPress={() => {
+            openStudyOS().catch(() => notify('Could not open StudyOS.'));
+          }}
+          hover={c.hover}
+          style={[styles.center, { width: 35, height: 35, borderRadius: 12 }]}
+        >
+          <Image source={require('./studyos-mark.png')} style={{ width: 21, height: 21, borderRadius: 6 }} />
         </Press>
       )}
       {mobile ? (
@@ -584,7 +602,16 @@ function Header() {
   });
   const chooseAdd = () =>
     open({
-      kind: tab === 'Goals' ? 'goal' : tab === 'Track' ? 'habit' : tab === 'Plan' ? 'task' : 'add',
+      kind:
+        tab === 'Goals'
+          ? 'goal'
+          : tab === 'Track'
+            ? 'habit'
+            : tab === 'Plan'
+              ? 'task'
+              : tab === 'Roadmap'
+                ? 'plan'
+                : 'add',
     });
   const action =
     tab === 'Goals'
@@ -593,7 +620,11 @@ function Header() {
         ? 'New habit'
         : tab === 'Plan'
           ? 'Add activity'
-          : 'Add';
+          : tab === 'Roadmap'
+            ? 'New plan'
+            : 'Add';
+  // Plan and Roadmap have their own date navigation; the day switcher belongs to the rest.
+  const dated = tab !== 'Plan' && tab !== 'Roadmap';
   const dateControls = (
     <Row gap={4}>
       <Press label="Go to today" onPress={() => setDay(today)}>
@@ -624,7 +655,7 @@ function Header() {
           <Display size={small ? (width < 370 ? 30 : 35) : width < 1050 ? 40 : 48} lines={2}>
             {heading}
           </Display>
-          {tab !== 'Plan' && dateControls}
+          {dated && dateControls}
         </Col>
         <Row gap={small ? 7 : 11}>
           {tab === 'Today' && !mobile && (
@@ -683,7 +714,7 @@ function Header() {
           )}
         </Row>
       </Row>
-      {day !== today && tab !== 'Plan' && (
+      {day !== today && dated && (
         <Row
           style={{
             backgroundColor: c.mint,

@@ -81,6 +81,24 @@ SPARK's recommendations are computed locally by rules and work without AI. Groq 
 - **Daily habits** — one-tap **+step** and **✓ complete**, streaks and a 7-day strip per habit. The sidebar shows today's habit count.
 - **Log session** — StudyOS is your Pomodoro timer, so SPARK no longer shows one on the dashboard. After a StudyOS session, tap **Log session** to record minutes, optional distraction/idle minutes, the study method and tomorrow's recall question. **Start focus** still opens SPARK's own optional session timer with music and the desktop shield.
 
+## Roadmap
+
+The **Roadmap** tab plans a year top-down and tracks it bottom-up: year → quarter → month → week (a checklist).
+
+- Every plan belongs to a category. You start with Engineering, Academics (BCA) and Health.
+- **Categories** lets you add more, rename, recolour, reorder, archive (hidden, history kept) or delete. Deleting a category first moves its plans to another one.
+- **Desktop timeline:** each category is a lane across the year's weeks, with a line marking today. **Phone:** a month-by-month glance. **Outline:** the whole tree, with checklists.
+- Tap any slot to add a plan.
+- **Break down** names a plan's quarters, months or weeks in one step.
+- A week plan can **carry unfinished items** to next week.
+- A deleted plan can be **undone** for a few seconds.
+- **Progress:** week checklists roll up into months, quarters, years and category totals. A plan can instead follow a number you track or a SPARK goal.
+- **On track / behind / ahead** compares progress with how much of the period has passed.
+- Weeks run Monday to Sunday (ISO). Each week belongs to the month holding its Thursday, so 2027 has 52 weeks and W1 is 4–10 January.
+- Roadmap data syncs like everything else. Adding it moved the workspace to version 2.
+  - Version 1 data upgrades automatically.
+  - Once a device saves version 2, the server refuses saves from an out-of-date copy of the app, so it can't strip roadmap rows. Reloading that copy fixes it.
+
 ## Recommendation engine
 
 Deterministic and explainable ([source](./engine.ts)); it reads structured records only — never reflections — and never changes data until you tap an action. It ranks, keeping at most one or two items of each kind:

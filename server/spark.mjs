@@ -25,6 +25,9 @@ const FIELDS = [
   'wake',
   'weekly',
 ];
+// Version 2 adds the roadmap. Version 1 is still accepted until a device saves version 2; after
+// that the push below refuses older payloads so an out-of-date app cannot strip roadmap rows.
+const FIELDS_V2 = [...FIELDS, 'categories', 'plans', 'steps'].sort();
 const PRIVATE = "array['reflections','shared','active']";
 const MAX_BODY = 4_300_000; // Below Vercel's 4.5 MB function request limit.
 const COOKIE = 'spark_session';
@@ -65,7 +68,7 @@ const PUSH = `with prior as (
     select revision, payload from spark.workspace where id = 1 and revision = $1
   ), changed as (
     update spark.workspace set payload = $2::jsonb, revision = revision + 1, updated_at = now()
-    where id = 1 and revision = $1
+    where id = 1 and revision = $1 and coalesce((payload ->> 'version')::int, 0) <= $3::int
     returning revision
   ), daily as (
     insert into spark.snapshots(revision, reason, payload)
@@ -153,9 +156,12 @@ const clip = (value, size) =>
 
 export function checkPayload(p) {
   if (!plain(p)) return 'Workspace must be an object.';
-  if (Object.keys(p).sort().join() !== FIELDS.join()) return 'Unexpected workspace fields.';
-  if (p.version !== 1) return 'Unsupported workspace version.';
-  for (const key of ['goals', 'tasks', 'habits', 'sessions'])
+  if (p.version !== 1 && p.version !== 2) return 'Unsupported workspace version.';
+  if (Object.keys(p).sort().join() !== (p.version === 2 ? FIELDS_V2 : FIELDS).join())
+    return 'Unexpected workspace fields.';
+  const lists = ['goals', 'tasks', 'habits', 'sessions'];
+  if (p.version === 2) lists.push('categories', 'plans', 'steps');
+  for (const key of lists)
     if (!Array.isArray(p[key])) return `Workspace ${key} must be a list.`;
   for (const key of ['log', 'busy', 'shared'])
     if (!plain(p[key])) return `Workspace ${key} must be an object.`;
@@ -410,7 +416,7 @@ export function createSpark({ query, env, fetch: send = globalThis.fetch }) {
             return json(400, { error: 'Invalid revision.' });
           const problem = checkPayload(body.payload);
           if (problem) return json(400, { error: problem });
-          const row = await one(PUSH, [body.revision, JSON.stringify(body.payload)]);
+          const row = await one(PUSH, [body.revision, JSON.stringify(body.payload), body.payload.version]);
           if (row.next == null) return json(200, { revision: row.current, conflict: true });
           await query(TRIM, []);
           return json(200, { revision: row.next, conflict: false });

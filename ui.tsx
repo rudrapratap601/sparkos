@@ -18,7 +18,7 @@ import {
   type PressableProps,
 } from 'react-native';
 import { Moon, Sun, type LucideIcon } from 'lucide-react-native';
-import type { Workspace, Tab, Mode } from './model';
+import type { Workspace, Tab, Mode, RoadmapLevel } from './model';
 
 // StudyOS, the separate study and Pomodoro app. SPARK links out to it in a new tab.
 export const STUDYOS_URL = 'https://studyos-three-rose.vercel.app/app#dashboard';
@@ -125,8 +125,15 @@ export type Dialog = {
     | 'goal'
     | 'task'
     | 'habit'
-    | 'mark';
+    | 'mark'
+    | 'plan'
+    | 'breakdown'
+    | 'categories';
   id?: string;
+  level?: RoadmapLevel;
+  period?: string;
+  parent?: string;
+  category?: string;
   goal?: string;
   quick?: boolean;
   day?: string;

@@ -485,3 +485,76 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
     },
   );
 }
+
+if (process.env.SPARK_BROWSER_TEST === '1') {
+  const { chromium } = await import('playwright-core');
+  const { periodKey, periodLabel } = await import('./roadmap.ts');
+  for (const [width, height] of [
+    [1440, 950],
+    [390, 844],
+  ]) {
+    test(
+      `roadmap at ${width}px: plan a year top-down, tick a week item, undo a delete, add a category`,
+      { timeout: 60000 },
+      async () => {
+        const browser = await chromium.launch({ channel: 'chrome', headless: true });
+        try {
+          const page = await (await browser.newContext({ viewport: { width, height } })).newPage();
+          page.setDefaultTimeout(6000);
+          const errors = [];
+          page.on('pageerror', (error) => errors.push(error.message));
+          const click = (name) => press(page, name);
+          const field = (label) => page.getByLabel(label, { exact: true }).first();
+          await page.goto('http://127.0.0.1:4381/');
+          await click('Roadmap');
+          await click('Next year');
+          const year = Number(await page.getByText(/^20\d\d$/).first().innerText());
+          await click(`Start the ${year} Engineering plan`);
+          await field('Title').fill('Become an elite-level engineer');
+          await click('Add plan');
+          await click('Outline view');
+          await click('Break down Become an elite-level engineer');
+          await field(periodLabel(`${year}-Q1`, 'long')).fill('Complete backend + AI');
+          await click('Add quarter plans');
+          await click('Break down Complete backend + AI');
+          await field(periodLabel(`${year}-01`, 'long')).fill('Strong at backend');
+          await click('Add month plans');
+          await click('Break down Strong at backend');
+          await field(periodLabel(periodKey('week', year, 1), 'long')).fill('Node basics');
+          await click('Add week plans');
+          await click('Open plan Node basics');
+          await field('New checklist item').fill('Express routing');
+          await click('Add item');
+          await field('New checklist item').fill('Middleware');
+          await click('Add item');
+          await click('Save plan');
+          await click('Expand Node basics');
+          await click('Complete Express routing');
+          // One of two items done: the week, month, quarter, year and category all read 50%.
+          await page
+            .getByRole('button', { name: 'Show Engineering', exact: true })
+            .filter({ hasText: '50%' })
+            .waitFor();
+          await page.reload();
+          await click('Roadmap');
+          await click('Next year');
+          await click('Outline view');
+          await click('Open plan Strong at backend');
+          await click('Delete plan');
+          await click('Confirm delete with 1 sub-plan');
+          await page.getByText('Deleted “Strong at backend” and 1 sub-plan').waitFor();
+          await click('Undo delete');
+          await page.getByRole('button', { name: 'Open plan Strong at backend', exact: true }).first().waitFor();
+          await click('Categories');
+          await field('New category').fill('Mind');
+          await click('Add category');
+          await click('Close');
+          await page.getByRole('button', { name: 'Show Mind', exact: true }).waitFor();
+          assert.deepEqual(errors, []);
+        } finally {
+          await browser.close();
+        }
+      },
+    );
+  }
+}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Platform } from 'react-native';
-import { archive, type Portable } from './sync';
+import { archive, readArchive, type Portable } from './sync';
 import { dateKey, type Workspace } from './model';
 import { Btn, Col, Heading, Line, Txt, useApp } from './ui';
 
@@ -46,7 +46,7 @@ export default function Transfer() {
         return;
       }
       try {
-        const parsed = archive.parse(JSON.parse(await file.text()));
+        const parsed = readArchive(JSON.parse(await file.text()));
         preview(parsed.workspace);
       } catch {
         error('Not a valid SPARK workspace export. Nothing was changed.');
@@ -87,7 +87,8 @@ export default function Transfer() {
           <Txt w={3}>Review before restoring</Txt>
           <Txt>
             {incoming.goals.length} goals · {incoming.tasks.length} activities ·{' '}
-            {incoming.habits.length} habits · {incoming.sessions.length} sessions
+            {incoming.habits.length} habits · {incoming.sessions.length} sessions ·{' '}
+            {incoming.plans.length} roadmap plans
           </Txt>
           <Txt size={13}>
             This replaces the structured workspace and settings on this site. Export the current

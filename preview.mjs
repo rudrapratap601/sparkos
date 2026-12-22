@@ -23,7 +23,23 @@ function packageWeb() {
     background_color: '#faf8f4',
     id: '/',
     scope: '/',
-    icons: [192, 512].map((d) => ({ src: `/spark-${d}.png`, sizes: `${d}x${d}`, type: 'image/png' })),
+    description: 'Private goals, habits, plans and study coaching.',
+    categories: ['productivity', 'education'],
+    // The sunburst sits inside the 40% safe zone, so the same artwork also works as a maskable
+    // icon and fills Android's home-screen shape instead of sitting on a white circle.
+    icons: [192, 512].flatMap((d) =>
+      ['any', 'maskable'].map((purpose) => ({
+        src: `/spark-${d}.png`,
+        sizes: `${d}x${d}`,
+        type: 'image/png',
+        purpose,
+      })),
+    ),
+    // Long-press the home-screen icon to jump straight to these tabs.
+    shortcuts: [
+      { name: 'Plan', short_name: 'Plan', url: '/#plan' },
+      { name: 'Review', short_name: 'Review', url: '/#review' },
+    ],
   };
   for (const d of [192, 512]) copyFileSync(`spark-${d}.png`, join(root, `spark-${d}.png`));
   writeFileSync(join(root, 'manifest.webmanifest'), JSON.stringify(manifest));

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { validDate, type Workspace } from './model.ts';
+import { startingCategories, validDate, type Workspace } from './model.ts';
+import { parsePeriod, roadmapProblems } from './roadmap.ts';
 
 // Deliberately allowlist every portable field. Never serialize a workspace and then
 // try to redact it: a new private field must stay device-only until explicitly added.
@@ -73,6 +74,39 @@ const session = z
     result: z.enum(['Independent', 'Needed help', 'Not measured']).optional(),
   })
   .refine((s) => !s.focus || s.focus.idle + s.focus.distracted <= s.ms);
+const category = z.object({
+  id,
+  name: z.string().trim().min(1).max(60),
+  tint: z.enum(['Mint', 'Iris', 'Coral', 'Blue', 'Gold', 'Rose', 'Teal', 'Plum', 'Olive', 'Slate']),
+  order: count,
+  archived: z.boolean().optional(),
+});
+const roadmapPlan = z
+  .object({
+    id,
+    level: z.enum(['year', 'quarter', 'month', 'week']),
+    period: z.string().max(8),
+    parent: z.union([id, z.literal('')]),
+    category: id,
+    title: text,
+    outcome: text,
+    notes: z.string().max(4000),
+    basis: z.enum(['children', 'measure', 'goal']),
+    measure: z.object({ unit: z.string().max(40), target: count.min(1), value: count }).optional(),
+    goal: z.union([id, z.literal('')]),
+    status: z.enum(['active', 'done', 'dropped']),
+    order: count,
+  })
+  .refine((p) => parsePeriod(p.period)?.level === p.level);
+const planStep = z.object({
+  id,
+  plan: id,
+  text: z.string().trim().min(1).max(300),
+  done: z.boolean(),
+  day: day.optional(),
+  minutes: count.min(1).max(1440).optional(),
+  order: count,
+});
 const plan = z.object({
   budget: count,
   lead: text,
@@ -82,7 +116,7 @@ const plan = z.object({
 });
 const portable = z
   .object({
-    version: z.literal(1),
+    version: z.literal(2),
     wake: minute,
     bed: minute,
     weekly: count.max(6),
@@ -93,6 +127,9 @@ const portable = z
     sessions: z.array(session),
     busy: z.record(day, plan),
     log: z.record(day, z.record(id, mark)),
+    categories: z.array(category),
+    plans: z.array(roadmapPlan),
+    steps: z.array(planStep),
   })
   .refine((value) => {
     const goals = new Set(value.goals.map((g) => g.id));
@@ -104,10 +141,16 @@ const portable = z
       distinct(value.tasks) &&
       distinct(value.habits) &&
       distinct(value.sessions) &&
-      value.tasks.every((t) => !t.goal || goals.has(t.goal))
+      value.tasks.every((t) => !t.goal || goals.has(t.goal)) &&
+      !roadmapProblems(value).length
     );
   });
 export const archive = z.object({ format: z.literal('SPARK-PORTABLE-1'), workspace: portable });
+// Exports from before the roadmap still import: their workspace is upgraded first.
+export function readArchive(raw: unknown) {
+  const file = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return archive.parse({ ...file, workspace: upgrade(file.workspace) });
+}
 export type Portable = z.infer<typeof portable>;
 
 const timer = z.object({
@@ -137,9 +180,17 @@ export function cloudData(db: Workspace): Wire {
   // Neither the private note map nor any future fields enter this explicit wire format.
   return cloud.parse({ ...portable.parse(db), active: db.active, shared: db.shared ?? {} });
 }
+// Version 1 data (before the roadmap) gains empty roadmap lists and the starting categories.
+// Older app copies reject version 2, so they cannot silently strip roadmap rows when syncing.
+export function upgrade(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const value = raw as Record<string, unknown>;
+  if (value.version !== 1) return raw;
+  return { ...value, version: 2, categories: startingCategories(), plans: [], steps: [] };
+}
 export function blank(): Wire {
   return {
-    version: 1,
+    version: 2,
     wake: 480,
     bed: 1380,
     weekly: 0,
@@ -152,6 +203,9 @@ export function blank(): Wire {
     busy: {},
     log: {},
     shared: {},
+    categories: startingCategories(),
+    plans: [],
+    steps: [],
   };
 }
 export function unpack(
@@ -160,17 +214,25 @@ export function unpack(
   privateNotes: Record<string, string> = {},
 ): Replica {
   if (!Number.isSafeInteger(revision) || revision < 0) throw Error('Invalid revision');
-  const base = revision === 0 && raw === null ? blank() : cloud.parse(raw);
+  const base = revision === 0 && raw === null ? blank() : cloud.parse(upgrade(raw));
   return { db: { ...base, reflections: privateNotes }, base, revision };
 }
 export function readCache(raw: unknown): Replica {
+  const cached =
+    raw && typeof raw === 'object'
+      ? {
+          ...(raw as Record<string, unknown>),
+          base: upgrade((raw as Record<string, unknown>).base),
+          db: upgrade((raw as Record<string, unknown>).db),
+        }
+      : raw;
   return z
     .object({
       revision: milliseconds,
       base: cloud,
       db: cloud.safeExtend({ reflections: z.record(day, z.string()) }),
     })
-    .parse(raw);
+    .parse(cached);
 }
 export function equal(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -236,7 +298,7 @@ export function mergeData(base: Wire, local: Wire, remote: Wire, prefer?: Prefer
     [remote.wake, remote.bed],
   );
   const doc: Wire = {
-    version: 1,
+    version: 2,
     wake,
     bed,
     log,
@@ -249,6 +311,9 @@ export function mergeData(base: Wire, local: Wire, remote: Wire, prefer?: Prefer
     sessions: mergeList('session', base.sessions, local.sessions, remote.sessions),
     shared: mergeMap('shared note', base.shared, local.shared, remote.shared),
     busy: mergeMap('busy plan', base.busy, local.busy, remote.busy),
+    categories: mergeList('category', base.categories, local.categories, remote.categories),
+    plans: mergeList('roadmap plan', base.plans, local.plans, remote.plans),
+    steps: mergeList('roadmap item', base.steps, local.steps, remote.steps),
   };
   if (doc.active && doc.sessions.some((s) => s.id === doc.active?.id)) doc.active = null;
   // An import may remove a goal while another device adds an action for it.
@@ -257,6 +322,22 @@ export function mergeData(base: Wire, local: Wire, remote: Wire, prefer?: Prefer
     const chosen = prefer === 'account' ? remote : local;
     doc.goals = chosen.goals;
     doc.tasks = chosen.tasks;
+  }
+  // A goal removed on one device only unlinks plans that measured it.
+  doc.plans = doc.plans.map((p) =>
+    p.goal && !doc.goals.some((g) => g.id === p.goal)
+      ? { ...p, goal: '', basis: p.basis === 'goal' ? 'children' : p.basis }
+      : p,
+  );
+  // One device removed a plan or category while the other added beneath it: choose a side.
+  if (roadmapProblems(doc).length) {
+    conflicts.push('roadmap plans with dependent items');
+    const chosen = prefer === 'account' ? remote : local;
+    doc.categories = chosen.categories;
+    doc.plans = chosen.plans.map((p) =>
+      p.goal && !doc.goals.some((g) => g.id === p.goal) ? { ...p, goal: '', basis: 'children' as const } : p,
+    );
+    doc.steps = chosen.steps;
   }
   return { doc: cloud.parse(doc), conflicts };
 }

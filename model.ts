@@ -1,5 +1,5 @@
 // Calendar days are local, not UTC instants. Durations are integer minutes or milliseconds.
-export type Tab = 'Today' | 'Plan' | 'Goals' | 'Track' | 'Review';
+export type Tab = 'Today' | 'Plan' | 'Roadmap' | 'Goals' | 'Track' | 'Review';
 export type Mode = 'Auto' | 'Morning' | 'Focus' | 'Evening' | 'Weekly';
 export type Method = 'Problem first' | 'Explanation first' | 'Other';
 export type Result = 'Independent' | 'Needed help' | 'Not measured';
@@ -74,8 +74,39 @@ export type Plan = {
   original: Task[];
   proposed: Task[];
 };
+// Roadmap: year → quarter → month → week plans, each in a category. Week plans hold a checklist.
+export type Tint = 'Mint' | 'Iris' | 'Coral' | 'Blue' | 'Gold' | 'Rose' | 'Teal' | 'Plum' | 'Olive' | 'Slate';
+export type Category = { id: string; name: string; tint: Tint; order: number; archived?: boolean };
+export type RoadmapLevel = 'year' | 'quarter' | 'month' | 'week';
+// children: roll up from sub-plans (or checklist items for weeks); measure: a number you update;
+// goal: the measured progress of a linked SPARK goal.
+export type PlanBasis = 'children' | 'measure' | 'goal';
+export type RoadmapPlan = {
+  id: string;
+  level: RoadmapLevel;
+  period: string; // '2027' | '2027-Q1' | '2027-01' | '2027-W01'
+  parent: string;
+  category: string;
+  title: string;
+  outcome: string;
+  notes: string;
+  basis: PlanBasis;
+  measure?: { unit: string; target: number; value: number };
+  goal: string;
+  status: 'active' | 'done' | 'dropped';
+  order: number;
+};
+export type PlanStep = {
+  id: string;
+  plan: string;
+  text: string;
+  done: boolean;
+  day?: string;
+  minutes?: number;
+  order: number;
+};
 export type Workspace = {
-  version: 1;
+  version: 2;
   goals: Goal[];
   tasks: Task[];
   habits: Habit[];
@@ -89,7 +120,16 @@ export type Workspace = {
   bed: number;
   weekly: number;
   dark: boolean;
+  categories: Category[];
+  plans: RoadmapPlan[];
+  steps: PlanStep[];
 };
+// Fixed ids so two devices upgrading separately create identical rows instead of duplicates.
+export const startingCategories = (): Category[] => [
+  { id: 'engineering', name: 'Engineering', tint: 'Iris', order: 0 },
+  { id: 'academics', name: 'Academics (BCA)', tint: 'Gold', order: 1 },
+  { id: 'health', name: 'Health', tint: 'Mint', order: 2 },
+];
 export const key = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 11)}`;
 const pad = (value: number) => String(value).padStart(2, '0');
 export function dateKey(date = new Date()) {
@@ -110,6 +150,22 @@ export const prettyDay = (
 ) => localDate(day).toLocaleDateString('en-US', opts);
 export const shortDay = (day: string) => prettyDay(day, { month: 'short', day: 'numeric' });
 export const week = (day: string) => Array.from({ length: 7 }, (_, i) => shift(day, i - 6));
+// ISO weeks run Monday to Sunday; week 1 is the week holding the year's first Thursday.
+export function isoWeek(day: string) {
+  const date = localDate(day);
+  const thursday = shift(day, 3 - ((date.getDay() + 6) % 7));
+  const year = Number(thursday.slice(0, 4));
+  const first = localDate(`${year}-01-04`);
+  const firstThursday = shift(`${year}-01-04`, 3 - ((first.getDay() + 6) % 7));
+  const days = Math.round((localDate(thursday).getTime() - localDate(firstThursday).getTime()) / 86_400_000);
+  return { year, week: days / 7 + 1 };
+}
+export function isoWeekStart(year: number, number: number) {
+  const fourth = `${year}-01-04`;
+  const monday = shift(fourth, -((localDate(fourth).getDay() + 6) % 7));
+  return shift(monday, (number - 1) * 7);
+}
+export const weeksInYear = (year: number) => isoWeek(`${year}-12-28`).week;
 export const hourMinute = (n: number) => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
 export const clock = (n: number) =>
   `${Math.floor(n / 60) % 12 || 12}:${pad(n % 60)} ${n < 720 ? 'AM' : 'PM'}`;
@@ -659,7 +715,7 @@ export function sample(day: string): Workspace {
     breath: { amount: 5, usual: 5, minimum: 3, unit: 'min' },
   };
   return {
-    version: 1,
+    version: 2,
     goals,
     tasks,
     habits,
@@ -672,5 +728,105 @@ export function sample(day: string): Workspace {
     bed: 1380,
     weekly: 0,
     dark: false,
+    categories: startingCategories(),
+    ...sampleRoadmap(day),
   };
+}
+
+// A small engineering cascade around the given day, nested by the Thursday rule.
+function sampleRoadmap(day: string): Pick<Workspace, 'plans' | 'steps'> {
+  const { year, week: number } = isoWeek(day);
+  const thursday = shift(isoWeekStart(year, number), 3);
+  const month = Number(thursday.slice(5, 7));
+  const quarter = Math.ceil(month / 3);
+  const weekKey = (n: number) => `${year}-W${pad(n)}`;
+  const plan = (
+    fields: Pick<RoadmapPlan, 'id' | 'level' | 'period' | 'parent' | 'category' | 'title'> &
+      Partial<RoadmapPlan>,
+  ): RoadmapPlan => ({
+    outcome: '',
+    notes: '',
+    basis: 'children',
+    goal: '',
+    status: 'active',
+    order: 0,
+    ...fields,
+  });
+  const plans: RoadmapPlan[] = [
+    plan({
+      id: 'road-year',
+      level: 'year',
+      period: `${year}`,
+      parent: '',
+      category: 'engineering',
+      title: 'Become an elite-level engineer',
+      outcome: 'Ship production-grade backend and AI projects and clear technical interviews.',
+    }),
+    plan({
+      id: 'road-quarter',
+      level: 'quarter',
+      period: `${year}-Q${quarter}`,
+      parent: 'road-year',
+      category: 'engineering',
+      title: 'Backend + AI foundations',
+    }),
+    plan({
+      id: 'road-month',
+      level: 'month',
+      period: `${year}-${pad(month)}`,
+      parent: 'road-quarter',
+      category: 'engineering',
+      title: 'Strong at backend',
+      outcome: 'Build and deploy a REST API with authentication and Postgres.',
+    }),
+    plan({
+      id: 'road-week',
+      level: 'week',
+      period: weekKey(number),
+      parent: 'road-month',
+      category: 'engineering',
+      title: 'REST APIs with Express',
+    }),
+    plan({
+      id: 'road-study',
+      level: 'year',
+      period: `${year}`,
+      parent: '',
+      category: 'academics',
+      title: '9+ SGPA this year',
+      outcome: 'Every subject revised twice before the exams.',
+    }),
+    plan({
+      id: 'road-fit',
+      level: 'week',
+      period: weekKey(number),
+      parent: '',
+      category: 'health',
+      title: 'Walk 30 minutes, four times',
+    }),
+  ];
+  const steps: PlanStep[] = [];
+  const add = (plan: string, items: string[], done: number) =>
+    items.forEach((text, order) =>
+      steps.push({ id: `${plan}-${order + 1}`, plan, text, done: order < done, order }),
+    );
+  add('road-week', ['CRUD API with Express', 'Postgres with Prisma', 'JWT sign-in', 'Deploy to Vercel', 'API tests'], 2);
+  add('road-fit', ['Monday walk', 'Wednesday walk', 'Friday walk', 'Sunday long walk'], 2);
+  // Last week, when it belongs to the same month, is finished.
+  const previous = number - 1;
+  if (previous >= 1 && shift(isoWeekStart(year, previous), 3).slice(5, 7) === pad(month)) {
+    plans.push(
+      plan({
+        id: 'road-week-before',
+        level: 'week',
+        period: weekKey(previous),
+        parent: 'road-month',
+        category: 'engineering',
+        title: 'Node + Express basics',
+        order: 1,
+      }),
+    );
+    add('road-week-before', ['Node modules and npm', 'Express routing', 'Middleware'], 3);
+  }
+  return { plans, steps };
 }

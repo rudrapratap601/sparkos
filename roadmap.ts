@@ -1,0 +1,456 @@
+// Roadmap logic: periods (year → quarter → month → ISO week), nesting, progress roll-up and pace.
+// Pure functions only, shared by the Roadmap tab, the sync format and the tests.
+import {
+  isoWeek,
+  isoWeekStart,
+  localDate,
+  progress as goalProgress,
+  shift,
+  weeksInYear,
+  type PlanStep,
+  type RoadmapLevel,
+  type RoadmapPlan,
+  type Tint,
+  type Workspace,
+} from './model.ts';
+
+export const levels: RoadmapLevel[] = ['year', 'quarter', 'month', 'week'];
+export const below: Record<RoadmapLevel, RoadmapLevel | null> = {
+  year: 'quarter',
+  quarter: 'month',
+  month: 'week',
+  week: null,
+};
+export const above: Record<RoadmapLevel, RoadmapLevel | null> = {
+  year: null,
+  quarter: 'year',
+  month: 'quarter',
+  week: 'month',
+};
+export const levelNames: Record<RoadmapLevel, string> = {
+  year: 'Year',
+  quarter: 'Quarter',
+  month: 'Month',
+  week: 'Week',
+};
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+export const SHORT_MONTHS = MONTHS.map((name) => name.slice(0, 3));
+
+export type Period = { level: RoadmapLevel; year: number; index: number };
+
+export function parsePeriod(period: string): Period | null {
+  let match = /^(\d{4})$/.exec(period);
+  if (match) return { level: 'year', year: Number(match[1]), index: 0 };
+  match = /^(\d{4})-Q([1-4])$/.exec(period);
+  if (match) return { level: 'quarter', year: Number(match[1]), index: Number(match[2]) };
+  match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(period);
+  if (match) return { level: 'month', year: Number(match[1]), index: Number(match[2]) };
+  match = /^(\d{4})-W(\d{2})$/.exec(period);
+  if (match) {
+    const [year, week] = [Number(match[1]), Number(match[2])];
+    if (week >= 1 && week <= weeksInYear(year)) return { level: 'week', year, index: week };
+  }
+  return null;
+}
+
+export function periodKey(level: RoadmapLevel, year: number, index = 0) {
+  if (level === 'year') return `${year}`;
+  if (level === 'quarter') return `${year}-Q${index}`;
+  if (level === 'month') return `${year}-${pad(index)}`;
+  return `${year}-W${pad(index)}`;
+}
+
+// A week belongs to the month (and so the quarter) that holds its Thursday.
+export const weekMonth = (year: number, week: number) =>
+  Number(shift(isoWeekStart(year, week), 3).slice(5, 7));
+
+export type WeekInfo = {
+  week: number;
+  key: string;
+  start: string;
+  end: string;
+  month: number;
+  quarter: number;
+};
+export function yearWeeks(year: number): WeekInfo[] {
+  return Array.from({ length: weeksInYear(year) }, (_, i) => {
+    const start = isoWeekStart(year, i + 1);
+    const month = Number(shift(start, 3).slice(5, 7));
+    return {
+      week: i + 1,
+      key: periodKey('week', year, i + 1),
+      start,
+      end: shift(start, 6),
+      month,
+      quarter: Math.ceil(month / 3),
+    };
+  });
+}
+
+// Calendar dates for years, quarters and months; Monday to Sunday for weeks.
+export function periodRange(period: string) {
+  const p = parsePeriod(period);
+  if (!p) throw new Error(`Invalid period ${period}`);
+  if (p.level === 'week') {
+    const start = isoWeekStart(p.year, p.index);
+    return { start, end: shift(start, 6) };
+  }
+  const [first, last] =
+    p.level === 'year'
+      ? [1, 12]
+      : p.level === 'quarter'
+        ? [p.index * 3 - 2, p.index * 3]
+        : [p.index, p.index];
+  const after = last === 12 ? `${p.year + 1}-01-01` : `${p.year}-${pad(last + 1)}-01`;
+  return { start: `${p.year}-${pad(first)}-01`, end: shift(after, -1) };
+}
+
+export function contains(outer: string, inner: string) {
+  const a = parsePeriod(outer);
+  const b = parsePeriod(inner);
+  if (!a || !b || a.year !== b.year || levels.indexOf(a.level) >= levels.indexOf(b.level))
+    return false;
+  if (a.level === 'year') return true;
+  const month = b.level === 'week' ? weekMonth(b.year, b.index) : b.level === 'month' ? b.index : 0;
+  if (a.level === 'quarter')
+    return (b.level === 'quarter' ? b.index : Math.ceil(month / 3)) === a.index;
+  return month === a.index;
+}
+
+export function childPeriods(period: string): string[] {
+  const p = parsePeriod(period);
+  if (!p) return [];
+  if (p.level === 'year') return [1, 2, 3, 4].map((q) => periodKey('quarter', p.year, q));
+  if (p.level === 'quarter')
+    return [0, 1, 2].map((i) => periodKey('month', p.year, p.index * 3 - 2 + i));
+  if (p.level === 'month')
+    return yearWeeks(p.year)
+      .filter((w) => w.month === p.index)
+      .map((w) => w.key);
+  return [];
+}
+
+export function periodOfDay(level: RoadmapLevel, day: string) {
+  if (level === 'week') {
+    const { year, week } = isoWeek(day);
+    return periodKey('week', year, week);
+  }
+  const year = Number(day.slice(0, 4));
+  const month = Number(day.slice(5, 7));
+  if (level === 'year') return `${year}`;
+  return level === 'quarter'
+    ? periodKey('quarter', year, Math.ceil(month / 3))
+    : periodKey('month', year, month);
+}
+
+function span(start: string, end: string) {
+  const [sm, sd, em, ed] = [start.slice(5, 7), start.slice(8), end.slice(5, 7), end.slice(8)].map(
+    Number,
+  );
+  return sm === em
+    ? `${SHORT_MONTHS[sm - 1]} ${sd}–${ed}`
+    : `${SHORT_MONTHS[sm - 1]} ${sd} – ${SHORT_MONTHS[em - 1]} ${ed}`;
+}
+
+export function periodLabel(period: string, form: 'short' | 'long' = 'short') {
+  const p = parsePeriod(period);
+  if (!p) return period;
+  if (p.level === 'year') return `${p.year}`;
+  if (p.level === 'quarter')
+    return form === 'short'
+      ? `Q${p.index}`
+      : `Q${p.index} · ${SHORT_MONTHS[p.index * 3 - 3]}–${SHORT_MONTHS[p.index * 3 - 1]}`;
+  if (p.level === 'month')
+    return form === 'short' ? SHORT_MONTHS[p.index - 1] : `${MONTHS[p.index - 1]} ${p.year}`;
+  const { start, end } = periodRange(period);
+  return form === 'short' ? `W${p.index}` : `W${p.index} · ${span(start, end)}`;
+}
+
+export const sortPlans = (a: RoadmapPlan, b: RoadmapPlan) =>
+  levels.indexOf(a.level) - levels.indexOf(b.level) ||
+  a.period.localeCompare(b.period) ||
+  a.order - b.order ||
+  a.title.localeCompare(b.title);
+
+export function childPlans(db: Pick<Workspace, 'plans'>, id: string) {
+  return db.plans.filter((p) => p.parent === id).sort(sortPlans);
+}
+export function stepsOf(db: Pick<Workspace, 'steps'>, id: string) {
+  return db.steps.filter((s) => s.plan === id).sort((a, b) => a.order - b.order);
+}
+
+const clamp = (n: number) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
+
+// Progress from 0 to 1. Done counts fully; week plans use their checklist; higher levels average
+// their active sub-plans, so an unplanned or unstarted sub-plan honestly pulls the parent down.
+export function progressOf(db: Workspace, today: string) {
+  const kids = new Map<string, RoadmapPlan[]>();
+  for (const plan of db.plans) {
+    if (!plan.parent || plan.status === 'dropped') continue;
+    kids.set(plan.parent, [...(kids.get(plan.parent) ?? []), plan]);
+  }
+  const items = new Map<string, PlanStep[]>();
+  for (const step of db.steps) items.set(step.plan, [...(items.get(step.plan) ?? []), step]);
+  const memo = new Map<string, number>();
+  const value = (plan: RoadmapPlan, path: Set<string>): number => {
+    const known = memo.get(plan.id);
+    if (known !== undefined) return known;
+    let result = 0;
+    if (plan.status === 'done') result = 1;
+    else if (plan.basis === 'measure' && plan.measure)
+      result = clamp(plan.measure.value / plan.measure.target);
+    else if (plan.basis === 'goal' && db.goals.some((g) => g.id === plan.goal)) {
+      const goal = db.goals.find((g) => g.id === plan.goal)!;
+      result = clamp(goalProgress(db, goal, today) / goal.target);
+    } else if (plan.level === 'week') {
+      const list = items.get(plan.id) ?? [];
+      result = list.length ? list.filter((s) => s.done).length / list.length : 0;
+    } else if (!path.has(plan.id)) {
+      const list = kids.get(plan.id) ?? [];
+      const next = new Set(path).add(plan.id);
+      result = list.length ? list.reduce((sum, k) => sum + value(k, next), 0) / list.length : 0;
+    }
+    memo.set(plan.id, result);
+    return result;
+  };
+  return (plan: RoadmapPlan) => value(plan, new Set());
+}
+
+export type PaceState = 'upcoming' | 'on track' | 'behind' | 'ahead' | 'ended' | 'done' | 'dropped';
+const daysBetween = (a: string, b: string) =>
+  Math.round((localDate(b).getTime() - localDate(a).getTime()) / 86_400_000);
+
+// Compares progress with the share of the period already behind you (full days before today).
+export function paceOf(plan: RoadmapPlan, value: number, today: string) {
+  if (plan.status === 'done') return { state: 'done' as PaceState, elapsed: 1 };
+  if (plan.status === 'dropped') return { state: 'dropped' as PaceState, elapsed: 0 };
+  const { start, end } = periodRange(plan.period);
+  if (today < start) return { state: 'upcoming' as PaceState, elapsed: 0 };
+  if (today > end) return { state: 'ended' as PaceState, elapsed: 1 };
+  const elapsed = daysBetween(start, today) / (daysBetween(start, end) + 1);
+  const gap = value - elapsed;
+  const state: PaceState = gap < -0.1 ? 'behind' : gap > 0.1 ? 'ahead' : 'on track';
+  return { state, elapsed };
+}
+
+// Year progress per category: its year plans, or its top-level plans when no year plan exists.
+export function categoryProgress(
+  db: Workspace,
+  category: string,
+  year: number,
+  value: (plan: RoadmapPlan) => number,
+) {
+  const inYear = db.plans.filter(
+    (p) =>
+      p.category === category && p.status !== 'dropped' && parsePeriod(p.period)?.year === year,
+  );
+  const yearly = inYear.filter((p) => p.level === 'year');
+  const tops = yearly.length ? yearly : inYear.filter((p) => !p.parent);
+  return tops.length ? tops.reduce((sum, p) => sum + value(p), 0) / tops.length : null;
+}
+
+export function parentOptions(
+  db: Workspace,
+  level: RoadmapLevel,
+  period: string,
+  category: string,
+) {
+  const up = above[level];
+  if (!up) return [];
+  return db.plans
+    .filter(
+      (p) =>
+        p.level === up &&
+        p.category === category &&
+        p.status !== 'dropped' &&
+        contains(p.period, period),
+    )
+    .sort(sortPlans);
+}
+
+export function descendants(db: Pick<Workspace, 'plans'>, id: string) {
+  const found: RoadmapPlan[] = [];
+  const queue = [id];
+  while (queue.length) {
+    const current = queue.shift()!;
+    for (const plan of db.plans)
+      if (plan.parent === current && !found.includes(plan)) {
+        found.push(plan);
+        queue.push(plan.id);
+      }
+  }
+  return found;
+}
+
+export type Removed = { plans: RoadmapPlan[]; steps: PlanStep[] };
+export function removePlan(db: Workspace, id: string): { db: Workspace; removed: Removed } {
+  const doomed = new Set([id, ...descendants(db, id).map((p) => p.id)]);
+  return {
+    db: {
+      ...db,
+      plans: db.plans.filter((p) => !doomed.has(p.id)),
+      steps: db.steps.filter((s) => !doomed.has(s.plan)),
+    },
+    removed: {
+      plans: db.plans.filter((p) => doomed.has(p.id)),
+      steps: db.steps.filter((s) => doomed.has(s.plan)),
+    },
+  };
+}
+// Undo a removal. Rows come back only where their category and parent still exist.
+export function restoreRemoved(db: Workspace, removed: Removed): Workspace {
+  const plans = [...db.plans];
+  for (const plan of [...removed.plans].sort(sortPlans)) {
+    const parentOk = !plan.parent || plans.some((p) => p.id === plan.parent);
+    const categoryOk = db.categories.some((c) => c.id === plan.category);
+    if (parentOk && categoryOk && !plans.some((p) => p.id === plan.id)) plans.push(plan);
+  }
+  const steps = [
+    ...db.steps,
+    ...removed.steps.filter(
+      (s) => plans.some((p) => p.id === s.plan) && !db.steps.some((x) => x.id === s.id),
+    ),
+  ];
+  return { ...db, plans, steps };
+}
+
+export function nextOrder(db: Pick<Workspace, 'plans'>, period: string, category: string) {
+  const same = db.plans.filter((p) => p.period === period && p.category === category);
+  return same.length ? Math.max(...same.map((p) => p.order)) + 1 : 0;
+}
+
+export function blankPlan(
+  fields: Pick<RoadmapPlan, 'id' | 'level' | 'period' | 'parent' | 'category'> &
+    Partial<RoadmapPlan>,
+): RoadmapPlan {
+  return {
+    title: '',
+    outcome: '',
+    notes: '',
+    basis: 'children',
+    goal: '',
+    status: 'active',
+    order: 0,
+    ...fields,
+  };
+}
+
+// Creates the named sub-plans of a plan in one step, e.g. 2027 → Q1..Q4.
+export function breakDown(
+  db: Workspace,
+  parent: RoadmapPlan,
+  titles: Record<string, string>,
+  makeId: () => string,
+): RoadmapPlan[] {
+  const level = below[parent.level];
+  if (!level) return [];
+  return childPeriods(parent.period)
+    .filter((period) => titles[period]?.trim())
+    .map((period) =>
+      blankPlan({
+        id: makeId(),
+        level,
+        period,
+        parent: parent.id,
+        category: parent.category,
+        title: titles[period].trim(),
+        order: nextOrder(db, period, parent.category),
+      }),
+    );
+}
+
+// Moves a plan without sub-plans to another period of its level, re-attaching it if needed.
+export function movePlan(db: Workspace, id: string, period: string): Workspace {
+  const plan = db.plans.find((p) => p.id === id);
+  if (!plan || parsePeriod(period)?.level !== plan.level || childPlans(db, id).length) return db;
+  const parent = db.plans.find((p) => p.id === plan.parent);
+  const keep = parent && contains(parent.period, period);
+  const fallback = parentOptions(db, plan.level, period, plan.category)[0];
+  const moved = { ...plan, period, parent: keep ? plan.parent : (fallback?.id ?? '') };
+  return { ...db, plans: db.plans.map((p) => (p.id === id ? moved : p)) };
+}
+
+// Moves every plan from one category into another (used to merge or delete a category).
+export function mergeCategory(db: Workspace, from: string, into: string): Workspace {
+  if (from === into || !db.categories.some((c) => c.id === into)) return db;
+  return {
+    ...db,
+    plans: db.plans.map((p) => (p.category === from ? { ...p, category: into } : p)),
+    categories: db.categories.filter((c) => c.id !== from),
+  };
+}
+
+// In December, an empty current year opens on next year: that is the year being planned.
+export function defaultYear(db: Pick<Workspace, 'plans'>, today: string) {
+  const year = Number(today.slice(0, 4));
+  const planned = db.plans.some((p) => parsePeriod(p.period)?.year === year);
+  return today.slice(5, 7) === '12' && !planned ? year + 1 : year;
+}
+
+// Structural rules every saved or synced roadmap must satisfy.
+export function roadmapProblems(db: Pick<Workspace, 'categories' | 'plans' | 'steps' | 'goals'>) {
+  const problems: string[] = [];
+  const distinct = (name: string, list: Array<{ id: string }>) => {
+    if (new Set(list.map((x) => x.id)).size !== list.length) problems.push(`duplicate ${name}`);
+  };
+  distinct('category', db.categories);
+  distinct('plan', db.plans);
+  distinct('item', db.steps);
+  const plans = new Map(db.plans.map((p) => [p.id, p]));
+  for (const plan of db.plans) {
+    if (parsePeriod(plan.period)?.level !== plan.level) problems.push(`period of ${plan.id}`);
+    if (!db.categories.some((c) => c.id === plan.category)) problems.push(`category of ${plan.id}`);
+    if (plan.goal && !db.goals.some((g) => g.id === plan.goal)) problems.push(`goal of ${plan.id}`);
+    if (plan.basis === 'measure' && !plan.measure) problems.push(`measure of ${plan.id}`);
+    if (plan.parent) {
+      const parent = plans.get(plan.parent);
+      if (
+        !parent ||
+        parent.level !== above[plan.level] ||
+        parent.category !== plan.category ||
+        !contains(parent.period, plan.period)
+      )
+        problems.push(`parent of ${plan.id}`);
+    }
+  }
+  for (const step of db.steps)
+    if (plans.get(step.plan)?.level !== 'week') problems.push(`item ${step.id}`);
+  return problems;
+}
+
+// Category colours: soft background, text, and the stronger edge used for bars and fills.
+export const tints: Record<
+  Tint,
+  { light: [string, string, string]; dark: [string, string, string] }
+> = {
+  Iris: { light: ['#eee9f3', '#614779', '#9474ad'], dark: ['#3c3045', '#e0c8ed', '#be97d8'] },
+  Gold: { light: ['#fbefd7', '#784b1b', '#c38b3e'], dark: ['#493720', '#ffe2ae', '#daa657'] },
+  Mint: { light: ['#e2ede4', '#345440', '#618d70'], dark: ['#2a4033', '#c6e3cc', '#8dbe9c'] },
+  Coral: { light: ['#fae5d8', '#823e23', '#c46e41'], dark: ['#503124', '#ffd3ae', '#eb9c6c'] },
+  Blue: { light: ['#e7edf5', '#375372', '#6c89ac'], dark: ['#283847', '#c8e0f7', '#93b9e0'] },
+  Rose: { light: ['#f9e6ec', '#7d3149', '#c0647f'], dark: ['#4a2733', '#ffcfdd', '#e48fa8'] },
+  Teal: { light: ['#dff0ee', '#1f5852', '#4b9087'], dark: ['#1f3d3a', '#bfe9e3', '#7cc5bb'] },
+  Plum: { light: ['#f1e5f0', '#69305f', '#a05a95'], dark: ['#422a3f', '#f2cbec', '#cf8ec4'] },
+  Olive: { light: ['#eef0dc', '#4f5520', '#868e45'], dark: ['#363a22', '#e2e8b6', '#b5bd6f'] },
+  Slate: { light: ['#e8eaed', '#3f4752', '#76808d'], dark: ['#2c3138', '#d7dee8', '#9eabbb'] },
+};
+export const tintNames = Object.keys(tints) as Tint[];
+export function tintOf(tint: Tint | undefined, night: boolean) {
+  const [paper, ink, edge] = (tints[tint ?? 'Slate'] ?? tints.Slate)[night ? 'dark' : 'light'];
+  return { paper, ink, edge };
+}

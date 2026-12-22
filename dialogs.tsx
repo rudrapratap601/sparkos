@@ -1,5 +1,7 @@
 import Transfer from './transfer';
 import { SyncSettings, useLink } from './cloud';
+import { BreakDownForm, CategoriesForm, PlanForm } from './roadmap-forms';
+import { periodLabel } from './roadmap';
 import { logSession, occurrences, slotError, type Frequency } from './model';
 import React, { useState } from 'react';
 import {
@@ -26,6 +28,7 @@ import {
   Plus,
   Play,
   RefreshCw,
+  Route,
   Sun,
   Target,
   Timer,
@@ -106,6 +109,9 @@ const modalTitles: Record<Dialog['kind'], string> = {
   task: 'Activity',
   habit: 'Habit',
   mark: 'Log a habit',
+  plan: 'Roadmap plan',
+  breakdown: 'Break down',
+  categories: 'Categories',
 };
 function Sheet({ children }: Body) {
   const { popup, c, close } = useApp();
@@ -271,7 +277,7 @@ function FindWorkspace() {
   const query = text.trim().toLocaleLowerCase();
   const matches = (value: string) => !query || value.toLocaleLowerCase().includes(query);
   const results: { name: string; hint: string; icon: LucideIcon; action: () => void }[] = [];
-  for (const tab of ['Today', 'Plan', 'Goals', 'Track', 'Review'] as const) {
+  for (const tab of ['Today', 'Plan', 'Roadmap', 'Goals', 'Track', 'Review'] as const) {
     if (matches(tab))
       results.push({
         name: tab,
@@ -280,6 +286,21 @@ function FindWorkspace() {
         action: () => {
           close();
           navigate(tab);
+        },
+      });
+  }
+  for (const plan of db.plans) {
+    if (results.length > 40) break;
+    const category = db.categories.find((x) => x.id === plan.category);
+    if (query && matches(`${plan.title} ${plan.outcome} ${category?.name ?? ''}`))
+      results.push({
+        name: plan.title,
+        hint: `Roadmap · ${periodLabel(plan.period, 'long')} · ${category?.name ?? ''}`,
+        icon: Route,
+        action: () => {
+          close();
+          navigate('Roadmap');
+          open({ kind: 'plan', id: plan.id });
         },
       });
   }
@@ -1520,6 +1541,12 @@ function BodyFor(props: Dialog) {
       return <Reset />;
     case 'note':
       return <Note />;
+    case 'plan':
+      return <PlanForm {...props} />;
+    case 'breakdown':
+      return <BreakDownForm {...props} />;
+    case 'categories':
+      return <CategoriesForm />;
   }
 }
 export default function Dialogs() {

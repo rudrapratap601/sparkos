@@ -23,6 +23,7 @@ import {
   mergeData,
   readCache,
   unpack,
+  upgrade,
   type Prefer,
   type Replica,
   type Snapshot,
@@ -363,8 +364,9 @@ export function Gate({ component: Component }: { component: React.ComponentType<
     ready(null);
     if (state.kind === 'demo')
       load()
-        .then((value) => {
-          if (value && value.version !== 1) throw new Error('Workspace version');
+        .then((stored) => {
+          const value = upgrade(stored) as Workspace | undefined;
+          if (value && value.version !== 2) throw new Error('Workspace version');
           if (alive)
             ready({
               scope: '',

@@ -3,6 +3,7 @@ import { ClockQuote, HabitWidget, Recommendations } from './widgets';
 import { netFocus, focusStreak } from './insights';
 import { Coach } from './coach';
 import CalendarBoard from './calendar';
+import Roadmap from './roadmap-view';
 import { useState } from 'react';
 import { Image, View, StyleSheet, useWindowDimensions } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -1303,6 +1304,7 @@ export default function Screens() {
         <AgendaView />
       </CalendarBoard>
     );
+  if (tab === 'Roadmap') return <Roadmap />;
   if (tab === 'Goals') return <Goals />;
   if (tab === 'Track') return <Tracker />;
   if (tab === 'Review') return <Review />;

@@ -115,6 +115,17 @@ test('Neon + Vercel API: owner login, two devices, offline edits, conflict, priv
     await refresh(b);
     await click(b, 'Goals');
     await see(b, 'Practice tests');
+    // Roadmap plans sync in the version 2 workspace like everything else.
+    await click(a, 'Roadmap');
+    const year = Number(await a.getByText(/^20\d\d$/).first().innerText());
+    await click(a, `Start the ${year} Engineering plan`);
+    await fill(a, 'Title', 'Roadmap sync check');
+    await click(a, 'Add plan');
+    await eventually(async () => (await payload())?.plans?.some((p) => p.title === 'Roadmap sync check'));
+    assert.equal((await payload()).version, 2);
+    await refresh(b);
+    await click(b, 'Roadmap');
+    await b.getByRole('button', { name: 'Open plan Roadmap sync check', exact: true }).first().waitFor();
     await click(a, 'Review');
     await click(a, 'Write a reflection');
     await a.locator('textarea').first().fill('local fixture never sent');
