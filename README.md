@@ -86,9 +86,9 @@ SPARK's recommendations are computed locally by rules and work without AI. Groq 
 ## Planning the week
 
 - **Plan → Draft week** opens a planner instead of filling your week on its own:
-  - **When can you study?** Each day gets an on/off switch and one to three time windows (24-hour, e.g. 19:00 to 22:30). Blocks go only inside these windows, around everything already on the calendar, never on past or busy days. SPARK remembers the windows for each weekday on that device, so next week you only adjust what changed. **Use Wed's times every day** copies one day to the rest.
+  - **When can you study?** Each day gets an on/off switch and up to six time windows — one per study block if you like (e.g. 08:35–09:20, 10:45–12:30, 20:45–22:30). Times can be typed as 9:20, 920, 9.20 or 9pm; an empty extra window is ignored. Blocks go only inside these windows, around everything already on the calendar, never on past or busy days. SPARK remembers the windows for each weekday on that device, so next week you only adjust what changed. The copy button on a day copies its windows to every day.
   - **What to plan:** each unfinished goal shows how many blocks its pace needs this week (remaining target ÷ weeks left, minus blocks already planned); change the number with − and +. Roadmap items without a calendar time can be included; an item with a day stays on that day.
-  - **Block length** (30 min to 1 h 30 m) and **most blocks a day** (1–4). Blocks are spread evenly over the week with 10 minutes between them.
+  - **Block length:** **Whole window** (the default) makes each free window one block of exactly its length, so your own study blocks become the plan; or a fixed 30 min to 2 h with 10 minutes between blocks. **Most blocks a day:** 1–6. Blocks are spread evenly over the week.
   - The draft appears dashed on the calendar to move, accept one by one, or **Accept all**. Anything that did not fit is named in a message.
 - The **Today** tab always opens on today. Looking at another date in Plan no longer changes it; Today's own arrows still preview other days.
 

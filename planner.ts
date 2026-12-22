@@ -27,11 +27,15 @@ export type DraftOptions = {
   windows: Record<string, Window[]>; // by date, YYYY-MM-DD
   perDay: number; // most new blocks on one day
   gap: number; // minutes kept free between blocks
+  fill?: boolean; // each block takes a whole free stretch of a window, whatever its length
 };
+// The shortest block worth placing when blocks fill whole windows.
+export const SHORTEST = 20;
 
 const daysBetween = (from: string, to: string) =>
   Math.round((localDate(to).getTime() - localDate(from).getTime()) / 86400000);
-const snap = (minute: number) => Math.ceil(minute / 15) * 15;
+// Five-minute steps keep starts such as 8:35 that you type for a window.
+const snap = (minute: number) => Math.ceil(minute / 5) * 5;
 
 // Blocks each unfinished goal needs this week to stay on pace, less the ones already planned.
 export function goalSuggestions(db: Workspace, days: string[], today: string) {
@@ -103,11 +107,25 @@ export function smartDraft(
       .filter((t) => t.day === day)
       .map((t) => [t.time - options.gap, t.time + t.minutes + options.gap] as Window);
     const earliest = day === today ? snap(nowMinutes + 10) : 0;
-    const fit = (minutes: number) => {
+    // Free stretches: the day's windows minus what is already taken, in time order.
+    const free = () => {
+      const stretches: Window[] = [];
+      const busy = [...taken].sort((a, b) => a[0] - b[0]);
       for (const [from, to] of [...options.windows[day]].sort((a, b) => a[0] - b[0])) {
-        for (let at = snap(Math.max(from, earliest)); at + minutes <= to; at += 15) {
-          if (!taken.some(([a, b]) => at < b && a < at + minutes)) return at;
+        let start = snap(Math.max(from, earliest));
+        for (const [a, b] of busy) {
+          if (b <= start || a >= to) continue;
+          if (a > start) stretches.push([start, Math.min(a, to)]);
+          start = Math.max(start, snap(b));
         }
+        if (start < to) stretches.push([start, to]);
+      }
+      return stretches;
+    };
+    const fit = (minutes: number) => {
+      for (const [a, b] of free()) {
+        if (options.fill && b - a >= SHORTEST) return { at: a, minutes: b - a };
+        if (!options.fill && b - a >= minutes) return { at: a, minutes };
       }
       return null;
     };
@@ -131,8 +149,8 @@ export function smartDraft(
             Number(a.kind === 'item') - Number(b.kind === 'item'),
         )[0];
       if (!choice) break;
-      const at = fit(choice.minutes);
-      if (at === null) {
+      const slot = fit(choice.minutes);
+      if (!slot) {
         skip.add(choice.key);
         continue;
       }
@@ -143,8 +161,8 @@ export function smartDraft(
         title: choice.kind === 'goal' && choice.placed % 2 === 1 && goal ? goal.name : choice.title,
         goal: choice.goal,
         day,
-        time: at,
-        minutes: choice.minutes,
+        time: slot.at,
+        minutes: slot.minutes,
         done: false,
         fixed: false,
         step: choice.step,
@@ -152,7 +170,7 @@ export function smartDraft(
         ...(choice.item ? { item: choice.item } : {}),
         ...(tint ? { tint } : {}),
       });
-      taken.push([at - options.gap, at + choice.minutes + options.gap]);
+      taken.push([slot.at - options.gap, slot.at + slot.minutes + options.gap]);
       choice.remaining--;
       choice.placed++;
       used.add(choice.key);
@@ -169,4 +187,21 @@ export function smartDraft(
         count: r.remaining,
       })),
   };
+}
+
+// Forgiving time entry: 19:00, 9:20, 0920, 920, 9.20, 21, 9pm, 9:20 pm. Minutes after midnight,
+// or -1 when it is not a time.
+export function readTime(text: string) {
+  const raw = text.trim().toLowerCase().replace(/\s+/g, '');
+  const match = raw.match(/^(\d{1,2})(?:[:.]?(\d{2}))?(am|pm)?$/);
+  if (!match) return -1;
+  let hours = Number(match[1]);
+  const minutes = match[2] ? Number(match[2]) : 0;
+  if (minutes > 59) return -1;
+  if (match[3]) {
+    if (hours < 1 || hours > 12) return -1;
+    hours = (hours % 12) + (match[3] === 'pm' ? 12 : 0);
+  }
+  if (hours > 24 || (hours === 24 && minutes > 0)) return -1;
+  return hours * 60 + minutes;
 }

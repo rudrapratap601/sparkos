@@ -76,8 +76,11 @@ export function useDraftPrefs() {
           }
           draft = {
             windows,
-            minutes: [30, 45, 60, 90].includes(Number(value.minutes)) ? Number(value.minutes) : 60,
-            perDay: [1, 2, 3, 4].includes(Number(value.perDay)) ? Number(value.perDay) : 3,
+            // 0 means "whole window": each window becomes one block of its own length.
+            minutes: [0, 30, 45, 60, 90, 120].includes(Number(value.minutes))
+              ? Number(value.minutes)
+              : 0,
+            perDay: [1, 2, 3, 4, 5, 6].includes(Number(value.perDay)) ? Number(value.perDay) : 4,
             items: value.items !== false,
           };
           draftListeners.forEach((fn) => fn());

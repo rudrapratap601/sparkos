@@ -2,9 +2,17 @@
 // goal gets, and it fills only those windows (around everything already planned).
 import React, { useEffect, useMemo, useState } from 'react';
 import { TextInput, View } from 'react-native';
-import { Minus, Plus, Sparkles, X } from 'lucide-react-native';
-import { duration, hourMinute, localDate, parseTime, type Task } from './model';
-import { goalRequest, goalSuggestions, roadmapRequests, smartDraft, type Window } from './planner';
+import { Copy, Minus, Plus, Sparkles, X } from 'lucide-react-native';
+import { duration, hourMinute, localDate, type Task } from './model';
+import {
+  SHORTEST,
+  goalRequest,
+  readTime,
+  goalSuggestions,
+  roadmapRequests,
+  smartDraft,
+  type Window,
+} from './planner';
 import { useDraftPrefs } from './prefs';
 import {
   Btn,
@@ -22,9 +30,20 @@ import {
 } from './ui';
 
 type Slot = { from: string; to: string };
+const MOST_WINDOWS = 6;
 const weekday = (day: string) => localDate(day).getDay();
 const label = (day: string) =>
   `${localDate(day).toLocaleDateString('en-US', { weekday: 'short' })} ${Number(day.slice(8))}`;
+
+const LENGTHS = ['Whole window', '30 min', '45 min', '1h', '1h 30m', '2h'] as const;
+const lengthMinutes: Record<(typeof LENGTHS)[number], number> = {
+  'Whole window': 0,
+  '30 min': 30,
+  '45 min': 45,
+  '1h': 60,
+  '1h 30m': 90,
+  '2h': 120,
+};
 
 export function DraftPanel({
   dates,
@@ -54,8 +73,8 @@ export function DraftPanel({
     ) as Record<string, Slot[]>;
   const [slots, setSlots] = useState<Record<string, Slot[]>>(fromPrefs);
   const [touched, touch] = useState(false);
-  const [minutes, setMinutes] = useState(prefs?.minutes ?? 60);
-  const [perDay, setPerDay] = useState(prefs?.perDay ?? 3);
+  const [minutes, setMinutes] = useState(prefs?.minutes ?? 0);
+  const [perDay, setPerDay] = useState(prefs?.perDay ?? 4);
   const [items, setItems] = useState(prefs?.items ?? true);
   const [error, setError] = useState('');
   // Saved windows arrive a moment after opening; use them unless you have already edited.
@@ -70,11 +89,12 @@ export function DraftPanel({
   const [counts, setCounts] = useState<Record<string, number>>(() =>
     Object.fromEntries(goals.map((g) => [g.goal.id, g.suggested])),
   );
-  const roadmap = roadmapRequests(db, dates, today, minutes);
+  const whole = minutes === 0;
+  const roadmap = roadmapRequests(db, dates, today, whole ? 60 : minutes);
   const requests = [
     ...goals
       .filter((g) => (counts[g.goal.id] ?? 0) > 0)
-      .map((g) => goalRequest(g.goal, counts[g.goal.id], minutes)),
+      .map((g) => goalRequest(g.goal, counts[g.goal.id], whole ? 60 : minutes)),
     ...(items ? roadmap : []),
   ];
   const total = requests.reduce((n, r) => n + r.count, 0);
@@ -83,15 +103,33 @@ export function DraftPanel({
     setError('');
     setSlots((all) => ({ ...all, [day]: list }));
   };
+  // A new window starts an hour after the last one ends, an hour long.
+  const nextWindow = (list: Slot[]): Slot => {
+    const last = list.length ? readTime(list[list.length - 1].to) : -1;
+    const start = last >= 0 ? Math.min(last + 60, 22 * 60) : readTime(routine.from);
+    return { from: hourMinute(start), to: hourMinute(Math.min(start + 60, 23 * 60 + 59)) };
+  };
+  const copyEverywhere = (source: string) => {
+    touch(true);
+    setError('');
+    setSlots((all) =>
+      Object.fromEntries(days.map((d) => [d, (all[source] ?? []).map((s) => ({ ...s }))])),
+    );
+  };
   const draft = () => {
     const windows: Record<string, Window[]> = {};
     for (const day of days) {
       const list: Window[] = [];
-      for (const slot of slots[day] ?? []) {
-        const from = parseTime(slot.from);
-        const to = parseTime(slot.to);
-        if (from < 0 || to < 0 || to <= from)
-          return setError(`${label(day)}: use HH:MM times, ending after they start.`);
+      for (const [i, slot] of (slots[day] ?? []).entries()) {
+        if (!slot.from.trim() && !slot.to.trim()) continue; // an empty window is simply ignored
+        const from = readTime(slot.from);
+        const to = readTime(slot.to);
+        if (from < 0 || to < 0)
+          return setError(
+            `${label(day)}, window ${i + 1}: enter a start and an end, such as 19:00 and 20:30.`,
+          );
+        if (to <= from)
+          return setError(`${label(day)}, window ${i + 1}: the end must come after the start.`);
         list.push([from, to]);
       }
       windows[day] = list;
@@ -103,17 +141,15 @@ export function DraftPanel({
       today,
       time.getHours() * 60 + time.getMinutes(),
       requests,
-      {
-        windows,
-        perDay,
-        gap: 10,
-      },
+      { windows, perDay, gap: whole ? 0 : 10, fill: whole },
     );
     const remembered = { ...(prefs?.windows ?? {}) };
     for (const day of days) remembered[weekday(day)] = windows[day];
     save({ windows: remembered, minutes, perDay, items });
     if (!result.tasks.length)
-      return setError('Nothing fits in these windows. Widen a window or free up a day.');
+      return setError(
+        'Nothing fits: these windows are already taken by activities, or too short. Widen a window or add one.',
+      );
     onDraft(result.tasks, result.unplaced);
   };
   const field = (value: string, onChange: (text: string) => void, name: string) => (
@@ -121,17 +157,23 @@ export function DraftPanel({
       accessibilityLabel={name}
       value={value}
       onChangeText={onChange}
-      maxLength={5}
-      placeholder="19:00"
+      // A time typed as 835 or 9pm reads back as 08:35 or 21:00 when you leave the field.
+      onBlur={() => {
+        const minutes = readTime(value);
+        if (minutes >= 0 && minutes < 1440 && hourMinute(minutes) !== value)
+          onChange(hourMinute(minutes));
+      }}
+      maxLength={8}
+      placeholder="HH:MM"
       placeholderTextColor={c.faint}
       style={{
         width: 64,
         color: c.ink,
         backgroundColor: c.base,
         borderWidth: 1,
-        borderColor: c.rule,
+        borderColor: value.trim() && readTime(value) < 0 ? c.red : c.rule,
         borderRadius: 9,
-        paddingHorizontal: 9,
+        paddingHorizontal: 8,
         paddingVertical: 6,
         fontSize: 14,
         fontFamily: families[1],
@@ -149,8 +191,9 @@ export function DraftPanel({
         <IconBtn icon={X} label="Close draft planner" size={16} box={32} onPress={onClose} />
       </Row>
       <Txt size={13} color={c.sub}>
-        Set when you can study each day (24-hour times). Blocks go only inside these windows and
-        around anything already on your calendar. SPARK remembers them for next week.
+        Add the times you can study each day — one window per study block if you like (up to{' '}
+        {MOST_WINDOWS}). Blocks go only inside these windows and around anything already on your
+        calendar. Times such as 9:20, 920 or 9pm work. SPARK remembers them for next week.
       </Txt>
       <Caption>When can you study?</Caption>
       {days.map((day) => {
@@ -176,7 +219,7 @@ export function DraftPanel({
               </Txt>
             </Press>
             {list.map((slot, i) => (
-              <Row key={i} gap={5}>
+              <Row key={i} gap={4}>
                 {field(
                   slot.from,
                   (text) =>
@@ -198,7 +241,7 @@ export function DraftPanel({
                     ),
                   `${label(day)} window ${i + 1} end`,
                 )}
-                {i > 0 && (
+                {list.length > 1 && (
                   <IconBtn
                     icon={X}
                     label={`Remove window ${i + 1} on ${label(day)}`}
@@ -214,34 +257,28 @@ export function DraftPanel({
                 )}
               </Row>
             ))}
-            {!off && list.length < 3 && (
+            {!off && list.length < MOST_WINDOWS && (
               <Btn
                 small
                 tone="text"
                 icon={Plus}
                 title="Window"
                 label={`Add a window on ${label(day)}`}
-                onPress={() => edit(day, [...list, { from: '', to: '' }])}
+                onPress={() => edit(day, [...list, nextWindow(list)])}
+              />
+            )}
+            {days.length > 1 && (
+              <IconBtn
+                icon={Copy}
+                label={`Copy ${label(day)}'s windows to every day`}
+                size={14}
+                box={28}
+                onPress={() => copyEverywhere(day)}
               />
             )}
           </Row>
         );
       })}
-      {days.length > 1 && (
-        <Btn
-          small
-          tone="line"
-          title={`Use ${label(days[0])}'s times every day`}
-          onPress={() => {
-            touch(true);
-            setSlots(
-              Object.fromEntries(
-                days.map((d) => [d, (slots[days[0]] ?? []).map((s) => ({ ...s }))]),
-              ),
-            );
-          }}
-        />
-      )}
       <Caption>What to plan</Caption>
       {goals.map(({ goal, left, weeks, planned, suggested }) => {
         const count = counts[goal.id] ?? 0;
@@ -329,13 +366,11 @@ export function DraftPanel({
             Block length
           </Txt>
           <Choices
-            options={['30 min', '45 min', '1h', '1h 30m'] as const}
-            value={duration(minutes) as '30 min' | '45 min' | '1h' | '1h 30m'}
-            onPick={(value) =>
-              setMinutes(
-                value === '30 min' ? 30 : value === '45 min' ? 45 : value === '1h' ? 60 : 90,
-              )
+            options={LENGTHS}
+            value={
+              whole ? 'Whole window' : ((duration(minutes) as (typeof LENGTHS)[number]) ?? '1h')
             }
+            onPick={(value) => setMinutes(lengthMinutes[value])}
           />
         </Col>
         <Col gap={6}>
@@ -343,14 +378,19 @@ export function DraftPanel({
             Most blocks a day
           </Txt>
           <Choices
-            options={['1', '2', '3', '4'] as const}
-            value={String(perDay) as '1' | '2' | '3' | '4'}
+            options={['1', '2', '3', '4', '5', '6'] as const}
+            value={String(perDay) as '1' | '2' | '3' | '4' | '5' | '6'}
             onPick={(value) => setPerDay(Number(value))}
           />
         </Col>
       </Row>
+      <Txt size={12} color={c.sub}>
+        {whole
+          ? `Whole window: each free window becomes one block of exactly that length (at least ${SHORTEST} min), like a study block you already keep.`
+          : `Each block is ${duration(minutes)}, with 10 minutes between blocks.`}
+      </Txt>
       {!!error && (
-        <Txt size={13} color={c.red}>
+        <Txt size={13} w={2} color={c.red}>
           {error}
         </Txt>
       )}

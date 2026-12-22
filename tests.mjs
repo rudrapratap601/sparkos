@@ -967,3 +967,45 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
     }
   });
 }
+
+if (process.env.SPARK_BROWSER_TEST === '1') {
+  const { chromium } = await import('playwright-core');
+  test('draft week: whole windows turn your study blocks into blocks of their own length', { timeout: 60000 }, async () => {
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    try {
+      const page = await (await browser.newContext({ viewport: { width: 1440, height: 950 } })).newPage();
+      page.setDefaultTimeout(6000);
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      await page.clock.setFixedTime(new Date('2027-03-10T11:00:00'));
+      await page.goto('http://127.0.0.1:4381/');
+      const click = (name) => press(page, name);
+      const field = (name) => page.getByLabel(name, { exact: true }).first();
+      await click('Plan');
+      await click('Draft week');
+      for (const day of ['Wed 10', 'Fri 12', 'Sat 13']) await click(`No study on ${day}`);
+      await field('Thu 11 window 1 start').fill('835');
+      await field('Thu 11 window 1 end').fill('9:20');
+      await click('Add a window on Thu 11');
+      await field('Thu 11 window 2 start').fill('10:45');
+      await field('Thu 11 window 2 end').fill('12:30');
+      // An extra window left empty is ignored instead of blocking the draft.
+      await click('Add a window on Thu 11');
+      await field('Thu 11 window 3 start').fill('');
+      await field('Thu 11 window 3 end').fill('');
+      await click('Whole window');
+      await click('6');
+      await page.getByRole('button', { name: /^Draft \d+ blocks?$/ }).first().click();
+      await page.getByText(/blocks drafted/).first().waitFor();
+      const labels = await page.locator('[data-testid^="move-"]').evaluateAll((nodes) =>
+        nodes.map((n) => n.getAttribute('aria-label') ?? '').filter((l) => /Mar 11/.test(l)),
+      );
+      assert.equal(labels.length, 2, labels.join('\n'));
+      assert.ok(labels.some((l) => /8:35 AM/.test(l)), labels.join('\n'));
+      assert.ok(labels.some((l) => /10:45 AM/.test(l)), labels.join('\n'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+}
