@@ -1134,7 +1134,11 @@ function WorkspaceApp(boot: Boot) {
         // Every edit passes through here, so finishing a calendar block ticks its roadmap item.
         change: (apply) => change((s) => linkItems(s, apply(s))),
         tab,
-        navigate,
+        // The Today tab always opens on today; other tabs keep the day you were looking at.
+        navigate: (next) => {
+          if (next === 'Today') selectDay(null);
+          navigate(next);
+        },
         setDay: (d) => selectDay(d === today ? null : d),
         popup,
         open: (p) => {

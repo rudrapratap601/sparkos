@@ -12,7 +12,7 @@
     "build:web": "expo export --platform web --output-dir dist && node preview.mjs --pack",
     "build:android": "expo export --platform android --output-dir android-bundle",
     "preview": "node preview.mjs",
-    "test": "node --test tests.mjs data.test.mjs roadmap.test.mjs journey.test.mjs",
+    "test": "node --test tests.mjs data.test.mjs roadmap.test.mjs journey.test.mjs planner.test.mjs",
     "test:sync": "node --test cloud.test.mjs",
     "owner": "node scripts/owner.mjs",
     "dev:api": "node preview.mjs --api"

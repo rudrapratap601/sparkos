@@ -28,7 +28,6 @@ import {
   calendarMove,
   clock,
   dateKey,
-  draftSlots,
   duration,
   hourMinute,
   localDate,
@@ -62,6 +61,7 @@ import {
   type Colors,
 } from './ui';
 import { useTiming } from './prefs';
+import { DraftPanel } from './draft-week';
 
 type ViewName = 'Day' | '3 days' | '5 days' | 'Week' | 'Month' | 'Agenda';
 type Position = { x: number; y: number };
@@ -1001,18 +1001,20 @@ export default function CalendarBoard({ children }: { children: React.ReactNode 
     } else if (view === '5 days') setDay(shift(days[0], direction * 7));
     else setDay(shift(day, direction * days.length));
   };
-  function propose() {
-    const proposedView = grid ? view : phone ? '3 days' : 'Week';
-    const dates = dayRange(day, proposedView);
-    const time = new Date(now);
-    const generated = draftSlots(db, dates, today, time.getHours() * 60 + time.getMinutes());
-    if (!generated.length) {
-      notify('No open slots for active goals here. Try the next week or edit a goal’s review date.');
-      return;
-    }
+  // Draft week opens a planner that asks for this week's study windows before drafting.
+  const proposedView: ViewName = grid ? view : phone ? '3 days' : 'Week';
+  const [planning, setPlanning] = useState(false);
+  function drafted(generated: Task[], unplaced: Array<{ title: string; count: number }>) {
+    setPlanning(false);
     filterBy('All');
     setView(proposedView);
     record(db.tasks, generated);
+    const missing = unplaced.reduce((n, u) => n + u.count, 0);
+    notify(
+      missing
+        ? `${generated.length} blocks drafted · ${missing} didn’t fit (${unplaced.map((u) => u.title).join(', ')})`
+        : `${generated.length} blocks drafted · move any, then accept`,
+    );
   }
   function accept(items: Task[]) {
     const merged = db.tasks.slice();
@@ -1090,7 +1092,7 @@ export default function CalendarBoard({ children }: { children: React.ReactNode 
             </Press>
           ))}
         </Row>
-        {!drafts.length && view !== 'Agenda' && (
+        {!drafts.length && !planning && view !== 'Agenda' && (
           <Btn
             title={
               grid && days.length === 1
@@ -1102,10 +1104,17 @@ export default function CalendarBoard({ children }: { children: React.ReactNode 
             icon={Sparkles}
             tone="soft"
             small={mobile}
-            onPress={propose}
+            onPress={() => setPlanning(true)}
           />
         )}
       </Row>
+      {planning && !drafts.length && (
+        <DraftPanel
+          dates={dayRange(day, proposedView)}
+          onDraft={drafted}
+          onClose={() => setPlanning(false)}
+        />
+      )}
       {drafts.length > 0 && (
         <Row
           gap={9}

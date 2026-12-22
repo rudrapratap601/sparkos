@@ -417,6 +417,7 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
           await page.reload();
           assert.match(await when(), /11:30 AM/);
           await button(page, touch ? 'Draft plan' : 'Draft week');
+          await page.getByRole('button', { name: /^Draft \d+ blocks?$/ }).first().click();
           await button(page, 'Accept all');
           assert.ok((await page.locator('[data-testid^="move-"]').count()) > 5);
           await button(page, 'Month view');
@@ -913,6 +914,53 @@ if (process.env.SPARK_BROWSER_TEST === '1') {
       // Responsibilities still tick straight away.
       await click('Complete Pick up groceries');
       await button('Reopen Pick up groceries').waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
+if (process.env.SPARK_BROWSER_TEST === '1') {
+  const { chromium } = await import('playwright-core');
+  test('draft week: study windows decide where blocks go; Today opens on today', { timeout: 60000 }, async () => {
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    try {
+      const page = await (await browser.newContext({ viewport: { width: 1440, height: 950 } })).newPage();
+      page.setDefaultTimeout(6000);
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      await page.clock.setFixedTime(new Date('2027-03-10T11:00:00'));
+      await page.goto('http://127.0.0.1:4381/');
+      const click = (name) => press(page, name);
+      const field = (name) => page.getByLabel(name, { exact: true }).first();
+      await click('Plan');
+      await click('Week view');
+      // Looking at another day in Plan no longer moves the Today tab.
+      await click('Next range');
+      await click('Today');
+      await page.waitForTimeout(400);
+      assert.equal(await page.getByText('Preview day · changes save to this date', { exact: true }).count(), 0);
+      assert.equal(await page.getByText('Back to today', { exact: true }).count(), 0);
+      await click('Plan');
+      await click('Calendar today');
+      await click('Draft week');
+      // Study only on Thursday evening this week.
+      for (const day of ['Wed 10', 'Fri 12', 'Sat 13']) await click(`No study on ${day}`);
+      await field('Thu 11 window 1 start').fill('19:00');
+      await field('Thu 11 window 1 end').fill('22:00');
+      await click('1h');
+      await click('3');
+      await page.getByRole('button', { name: /^Draft \d+ blocks?$/ }).first().click();
+      await page.getByText(/blocks drafted/).first().waitFor();
+      const drafted = await page.locator('[data-testid^="move-"]').evaluateAll((nodes) =>
+        nodes.map((n) => n.getAttribute('aria-label') ?? ''),
+      );
+      const thursday = drafted.filter((label) => /Mar 11/.test(label));
+      assert.ok(thursday.length >= 1 && thursday.length <= 3, drafted.join('\n'));
+      for (const label of thursday) assert.match(label, /(7|8|9):\d\d PM/);
+      await click('Accept all');
+      await page.getByText(/activities added|Block added/).first().waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();

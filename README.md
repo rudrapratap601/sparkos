@@ -66,7 +66,7 @@ SPARK's recommendations are computed locally by rules and work without AI. Groq 
 | Device-only reflections | Stay on that browser or installation. Never sent to the server, Groq, exports or restore points. |
 | A reflection you explicitly sync | **Reflection → Sync this reflection → Confirm**. Stored with the workspace; **Stop syncing this note** keeps a local copy and removes it from the account on the next sync. Never sent to Groq. |
 | Restore points | Up to 30 in `spark.snapshots`: the first change of each UTC day, manual points and a safety copy before every restore. Reflections, synced notes and running timers are excluded. |
-| Dismissed recommendations, AI consent, greeting name, study timing, shield sites, whether achievements show | Local to the device. |
+| Dismissed recommendations, AI consent, greeting name, study timing, study windows for Draft week, shield sites, whether achievements show | Local to the device. |
 
 ### Sync, conflicts and recovery
 
@@ -82,6 +82,15 @@ SPARK's recommendations are computed locally by rules and work without AI. Groq 
 - **Daily habits** — one-tap **+step** and **✓ complete**, streaks and a 7-day strip per habit. The sidebar shows today's habit count.
 - **Logging time (StudyOS timing, the default)** — time your sessions in StudyOS (the home card's **Open StudyOS**). When you finish a goal activity, tick it (or tap its clock): SPARK asks **how long did you work on it?** with the planned time pre-filled and quick choices (30 min to 2 h). **Done · log** records the time as study time for its goal and roadmap item and marks it done; **Log time, keep it open** records partial work; **Done without logging time** just ticks it. Responsibilities tick straight away. **More options** opens the full **Log session** form (distraction/idle minutes, study method, tomorrow's recall question).
 - **Settings → Study timing → SPARK timer** (per device) brings back SPARK's own focus timer with music and the desktop shield instead.
+
+## Planning the week
+
+- **Plan → Draft week** opens a planner instead of filling your week on its own:
+  - **When can you study?** Each day gets an on/off switch and one to three time windows (24-hour, e.g. 19:00 to 22:30). Blocks go only inside these windows, around everything already on the calendar, never on past or busy days. SPARK remembers the windows for each weekday on that device, so next week you only adjust what changed. **Use Wed's times every day** copies one day to the rest.
+  - **What to plan:** each unfinished goal shows how many blocks its pace needs this week (remaining target ÷ weeks left, minus blocks already planned); change the number with − and +. Roadmap items without a calendar time can be included; an item with a day stays on that day.
+  - **Block length** (30 min to 1 h 30 m) and **most blocks a day** (1–4). Blocks are spread evenly over the week with 10 minutes between them.
+  - The draft appears dashed on the calendar to move, accept one by one, or **Accept all**. Anything that did not fit is named in a message.
+- The **Today** tab always opens on today. Looking at another date in Plan no longer changes it; Today's own arrows still preview other days.
 
 ## Roadmap
 
@@ -194,7 +203,7 @@ Node 24 and npm.
 
 - `npm run build:web` then `npm run preview` — a **local-only demo** at <http://127.0.0.1:4381/> with sample data and no API.
 - `npm run dev:api` — the same page with the real API. It uses `DATABASE_URL` if set, otherwise a temporary in-memory Postgres; owner values come from your shell environment.
-- `npm run check` — TypeScript. `npm test` — model, roadmap, journey and habit import, recommendation engine, API with in-memory Postgres, and the shield fixture; with the demo running, set `SPARK_BROWSER_TEST=1` for Chrome layout, touch, offline, calendar, roadmap (including drag and drop), import, chapters and transfer tests.
+- `npm run check` — TypeScript. `npm test` — model, roadmap, journey and habit import, the week planner, recommendation engine, API with in-memory Postgres, and the shield fixture; with the demo running, set `SPARK_BROWSER_TEST=1` for Chrome layout, touch, offline, calendar, roadmap (including drag and drop), import, chapters and transfer tests.
 - `npm run test:sync` — the real API handler with in-memory Postgres and two Chrome sessions: owner login, wrong password, offline edits, conflict choice, private and synced notes, restore, AI consent and roadmap AI suggestions with a fake Groq, and sign-out on all devices. No Neon, Vercel or Groq credentials are used, so this is not a test of your hosted accounts or a physical Android phone.
 
 [Neon plans](https://neon.com/docs/introduction/plans) · [Vercel Functions](https://vercel.com/docs/functions/runtimes/node-js) · [Groq models](https://console.groq.com/docs/models) · [Groq rate limits](https://console.groq.com/docs/rate-limits) · [Chrome web apps on Android](https://support.google.com/chrome/answer/9658361?hl=en&co=GENIE.Platform%3DAndroid) · [Digital Wellbeing](https://support.google.com/android/answer/9346420?hl=en) · [EAS internal builds](https://docs.expo.dev/build/internal-distribution/)
